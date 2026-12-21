@@ -6,3 +6,6 @@ dist/
 .firebase/
 .vercel/
 *.log
+
+.vercel
+.env*

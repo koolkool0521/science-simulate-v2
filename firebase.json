@@ -1,12 +1,18 @@
 {
   "firestore": {
+    "database": "(default)",
+    "location": "asia-northeast3",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
   "auth": {
     "providers": {
       "anonymous": true,
-      "emailPassword": true
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Science Simulate v2",
+        "supportEmail": "lancer0427@gmail.com"
+      }
     }
   }
 }
