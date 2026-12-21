@@ -766,6 +766,25 @@ export function evaluateExtendedReactionsAndHazards(
   return { hazardCode: null, chemicalVisual: 'none', reactionNoteKo: null, neutralizationDeltaK: 0 };
 }
 
+export function formatSpeciesAmountForStudent(speciesId: string, mass_g: number): string {
+  const spec = SPECIES_CATALOG[speciesId];
+  const name = spec?.studentNameKo ?? speciesId;
+  if (!spec) return `${name} ${mass_g.toFixed(1)} g`;
+  // Liquids & aqueous solutions shown in mL for elementary students; solids shown in g!
+  if (spec.defaultPhase === 'liquid' || spec.defaultPhase === 'immiscible' || speciesId === 'CUSO4_SOL') {
+    const density = spec.density_g_mL ?? 1.0;
+    const vol_mL = mass_g / density;
+    return `${name} ${vol_mL.toFixed(1)} mL`;
+  }
+  return `${name} ${mass_g.toFixed(1)} g`;
+}
+
+export function isLiquidSpecies(speciesId: string): boolean {
+  const spec = SPECIES_CATALOG[speciesId];
+  if (!spec) return false;
+  return spec.defaultPhase === 'liquid' || spec.defaultPhase === 'immiscible' || speciesId === 'CUSO4_SOL';
+}
+
 export function deductSpecies(contents: SpeciesEntry[], speciesId: string, targetMmol: number, targetMass_g: number): void {
   let remMmol = targetMmol;
   let remMass = targetMass_g;

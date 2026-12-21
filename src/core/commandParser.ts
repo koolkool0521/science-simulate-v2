@@ -42,7 +42,7 @@ const SYNONYMS: Array<{ patterns: string[]; type: ApparatusType; label: string }
   { patterns: ['비커', 'beaker'], type: 'beaker', label: '비커' },
   { patterns: ['관찰 컵', '관찰컵', '투명 컵', '투명컵'], type: 'cup', label: '관찰 컵' },
   { patterns: ['스포이트', '점적기', '피펫', 'dropper'], type: 'dropper', label: '스포이트' },
-  { patterns: ['수레', '역학 수레', '카트', 'cart'], type: 'cart', label: '수레' },
+  { patterns: ['실험 수레', '실험수레', '수레', '역학 수레', '카트', 'cart'], type: 'cart', label: '실험 수레' },
   { patterns: ['저울', '전자저울', '전자 저울', 'scale'], type: 'scale', label: '전자저울' },
   { patterns: ['온도계', 'thermometer'], type: 'thermometer', label: '온도계' },
   { patterns: ['깔때기', '거름장치', '거름 장치', '여과', 'funnel'], type: 'funnel', label: '거름 깔때기' },

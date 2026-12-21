@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { LabObject, Pose, RoomState } from '../core/types.ts';
+import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
 
 export interface SceneInteractionCallbacks {
@@ -33,6 +34,7 @@ export class LabSceneManager {
   private latestState: RoomState | null = null;
   private callbacks: SceneInteractionCallbacks;
   private resizeObserver: ResizeObserver;
+  private animator: ActionAnimator;
 
   constructor(container: HTMLElement, callbacks: SceneInteractionCallbacks) {
     this.container = container;
@@ -69,6 +71,7 @@ export class LabSceneManager {
 
     this.timer = new THREE.Timer();
     this.timer.connect(document);
+    this.animator = new ActionAnimator(this.scene);
 
     this.buildBrightScienceRoom();
     this.bindPointerEvents();
@@ -193,12 +196,21 @@ export class LabSceneManager {
     posterFace.position.set(-0.35, 1.12, -2.332);
     this.scene.add(posterFace);
 
-    const whiteboard = new THREE.Mesh(
+    // Second framed visual poster: 3D Lab Action & Animation Relationship Diagram!
+    const flowTex = texLoader.load('/textures/lab-action-flow.svg');
+    flowTex.colorSpace = THREE.SRGBColorSpace;
+    const flowFrame = new THREE.Mesh(
       new THREE.BoxGeometry(1.55, 0.95, 0.04),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 })
     );
-    whiteboard.position.set(1.12, 1.12, -2.36);
-    this.scene.add(whiteboard);
+    flowFrame.position.set(1.12, 1.12, -2.36);
+    this.scene.add(flowFrame);
+    const flowFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.48, 0.88),
+      new THREE.MeshBasicMaterial({ map: flowTex })
+    );
+    flowFace.position.set(1.12, 1.12, -2.338);
+    this.scene.add(flowFace);
 
     // Lab sink on right back side
     const sinkBase = new THREE.Mesh(
@@ -276,12 +288,44 @@ export class LabSceneManager {
       }
 
       // Compute world position (if mounted on cart/scale/hotplate, follow parent!)
-      const worldPos = this.computeWorldPosition(obj, state.objects);
-      vis.group.position.set(worldPos.x, worldPos.y, worldPos.z);
-      vis.group.rotation.set(obj.pose.rotation.x, obj.pose.rotation.y, obj.pose.rotation.z);
+      // Skip overwriting actor position while an active 3D action animation is moving it!
+      if (!this.animator.isAnimatingActor(obj.id)) {
+        const worldPos = this.computeWorldPosition(obj, state.objects);
+        vis.group.position.set(worldPos.x, worldPos.y, worldPos.z);
+        vis.group.rotation.set(obj.pose.rotation.x, obj.pose.rotation.y, obj.pose.rotation.z);
+      }
     }
 
     this.setSelectedObject(this.selectedId);
+  }
+
+  playActionAnimation(params: {
+    kind: ActionAnimKind;
+    actorId?: string;
+    targetId?: string;
+    receiverId?: string;
+    colorHex?: number;
+    labelKo: string;
+  }): void {
+    const actorGroup = params.actorId ? this.visuals.get(params.actorId)?.group : undefined;
+    const targetGroup = params.targetId ? this.visuals.get(params.targetId)?.group : undefined;
+    const receiverGroup = params.receiverId ? this.visuals.get(params.receiverId)?.group : undefined;
+
+    const actorPos = actorGroup ? actorGroup.position.clone() : new THREE.Vector3(0, 0.1, 0);
+    const targetPos = targetGroup ? targetGroup.position.clone() : actorPos.clone();
+    const receiverPos = receiverGroup ? receiverGroup.position.clone() : undefined;
+
+    this.animator.trigger({
+      kind: params.kind,
+      actorId: params.actorId,
+      targetId: params.targetId,
+      receiverId: params.receiverId,
+      actorPos,
+      targetPos,
+      receiverPos,
+      colorHex: params.colorHex ?? 0x4fc3f7,
+      labelKo: params.labelKo
+    });
   }
 
   private computeWorldPosition(obj: LabObject, all: LabObject[]): { x: number; y: number; z: number } {
@@ -429,8 +473,11 @@ export class LabSceneManager {
 
   private renderFrame(): void {
     this.timer.update();
+    const dt = this.timer.getDelta();
     const elapsed = this.timer.getElapsed();
     this.controls.update();
+
+    this.animator.update(dt, (id) => this.visuals.get(id)?.group);
 
     if (this.latestState) {
       for (const obj of this.latestState.objects) {
@@ -452,6 +499,7 @@ export class LabSceneManager {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.animator.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();
     this.controls.dispose();

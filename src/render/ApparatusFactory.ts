@@ -654,29 +654,71 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     cap.position.y = 0.178;
     group.add(cap);
   } else if (obj.type === 'dropper') {
-    const tubeGeo = track(new THREE.CylinderGeometry(0.008, 0.004, 0.13, 12));
-    const tubeMat = track(new THREE.MeshPhysicalMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.55 }));
+    // Larger, ultra-clear glass pipette with visible liquid column + live status badge!
+    const tubeGeo = track(new THREE.CylinderGeometry(0.013, 0.006, 0.17, 16));
+    const tubeMat = track(
+      new THREE.MeshPhysicalMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.42, roughness: 0.08 })
+    );
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
-    tube.position.y = 0.065;
+    tube.position.y = 0.085;
     group.add(tube);
 
-    const bulbGeo = track(new THREE.SphereGeometry(0.017, 14, 14));
-    const bulbMat = track(new THREE.MeshStandardMaterial({ color: 0xd84315, roughness: 0.65 }));
+    const bulbGeo = track(new THREE.SphereGeometry(0.024, 16, 14));
+    const bulbMat = track(new THREE.MeshStandardMaterial({ color: 0xe64a19, roughness: 0.55 }));
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.scale.set(1, 1.4, 1);
-    bulb.position.y = 0.145;
+    bulb.scale.set(1, 1.45, 1);
+    bulb.position.y = 0.195;
     group.add(bulb);
 
-    const tipGeo = track(new THREE.CylinderGeometry(0.0055, 0.003, 0.05, 10));
-    const tipMat = track(new THREE.MeshStandardMaterial({ color: 0x7b4ba6 }));
-    const tip = new THREE.Mesh(tipGeo, tipMat);
-    tip.position.y = 0.035;
-    group.add(tip);
+    // Dynamic internal liquid column visibly fills glass stem when dropper draws liquid!
+    const fillGeo = track(new THREE.CylinderGeometry(0.010, 0.005, 0.11, 14));
+    const fillMat = track(
+      new THREE.MeshStandardMaterial({ color: 0x7b4ba6, emissive: 0x38155a, emissiveIntensity: 0.35, roughness: 0.2 })
+    );
+    const fillCol = new THREE.Mesh(fillGeo, fillMat);
+    fillCol.position.y = 0.065;
+    group.add(fillCol);
 
+    // Floating crisp status tag right above dropper: "채워짐 5.0mL" vs "비어 있음"
+    const tagGeo = track(new THREE.PlaneGeometry(0.18, 0.055));
+    const tagMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide }));
+    const tag = new THREE.Mesh(tagGeo, tagMat);
+    tag.position.set(0, 0.275, 0);
+    group.add(tag);
+
+    let lastTagText = '';
     updateFn = (o) => {
-      tip.visible = getContentsMass_g(o) > 0.05;
-      tipMat.color.setHex(getLiquidHex(o));
-      bulbMat.color.setHex(o.meta.contaminationWarning ? 0xff1744 : 0xd84315);
+      const vol = getContentsMass_g(o);
+      const hasLiq = vol > 0.05;
+      fillCol.visible = hasLiq;
+      if (hasLiq) {
+        const frac = Math.min(1, Math.max(0.25, vol / 6));
+        fillCol.scale.set(1, frac, 1);
+        fillCol.position.y = 0.015 + (0.11 * frac) / 2;
+        fillMat.color.setHex(getLiquidHex(o));
+      }
+      bulbMat.color.setHex(o.meta.contaminationWarning ? 0xff1744 : hasLiq ? 0x00897b : 0xe64a19);
+
+      const nextText = o.meta.contaminationWarning
+        ? '오염됨! 교체'
+        : hasLiq
+        ? `채워짐 ${vol.toFixed(1)}mL`
+        : '비어 있음';
+      if (nextText !== lastTagText) {
+        lastTagText = nextText;
+        const old = tagMat.map;
+        tagMat.map = track(
+          makeCanvasLabelTexture(
+            [nextText],
+            o.meta.contaminationWarning ? '#b71c1c' : hasLiq ? '#00695c' : '#455a64',
+            '#ffffff',
+            220,
+            72
+          )
+        );
+        tagMat.needsUpdate = true;
+        old?.dispose();
+      }
     };
   } else if (obj.type === 'color_chart') {
     const boardGeo = track(new THREE.BoxGeometry(0.32, 0.2, 0.012));

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460">
+  <rect width="960" height="460" rx="24" fill="#f3faf9"/>
+  <rect x="12" y="12" width="936" height="436" rx="18" fill="#ffffff" stroke="#b2dfdb" stroke-width="4"/>
+  <text x="480" y="54" text-anchor="middle" font-family="system-ui, sans-serif" font-size="28" font-weight="800" fill="#005b56">3D 가상 과학실 · 도구 조작 &amp; 애니메이션 관계도</text>
+
+  <!-- Panel 1: Dropper Dip -->
+  <g transform="translate(30,80)">
+    <rect width="435" height="165" rx="16" fill="#e8f6f5" stroke="#80cbc4" stroke-width="2"/>
+    <text x="18" y="32" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#00695c">1. 스포이트로 빨아들이기</text>
+    <rect x="42" y="68" width="54" height="72" rx="10" fill="#7b4ba6" opacity="0.85"/>
+    <rect x="55" y="52" width="28" height="18" rx="4" fill="#37474f"/>
+    <text x="69" y="155" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#102e38">시약 병</text>
+    <path d="M115 104 L175 104" stroke="#00897b" stroke-width="6" stroke-linecap="round"/>
+    <polygon points="175,94 195,104 175,114" fill="#00897b"/>
+    <rect x="215" y="74" width="16" height="66" rx="6" fill="#e0f2f1" stroke="#455a64" stroke-width="2"/>
+    <rect x="217" y="96" width="12" height="42" rx="4" fill="#7b4ba6"/>
+    <ellipse cx="223" cy="64" rx="14" ry="18" fill="#00897b"/>
+    <text x="325" y="92" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#00695c">유리관에 색 채워짐!</text>
+    <text x="325" y="116" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#37474f">머리 색이 초록으로 바뀌고</text>
+    <text x="325" y="136" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#37474f">'채워짐 mL' 표시가 떠요</text>
+  </g>
+
+  <!-- Panel 2: Dropper Apply -->
+  <g transform="translate(495,80)">
+    <rect width="435" height="165" rx="16" fill="#f3e5f5" stroke="#ce93d8" stroke-width="2"/>
+    <text x="18" y="32" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#6a1b9a">2. 방울 떨어뜨리기 &amp; 색 변화</text>
+    <rect x="65" y="54" width="14" height="44" rx="5" fill="#7b4ba6"/>
+    <circle cx="72" cy="112" r="5" fill="#7b4ba6"/>
+    <circle cx="72" cy="128" r="5" fill="#7b4ba6"/>
+    <path d="M105 104 L165 104" stroke="#8e24aa" stroke-width="6" stroke-linecap="round"/>
+    <polygon points="165,94 185,104 165,114" fill="#8e24aa"/>
+    <rect x="200" y="78" width="58" height="62" rx="8" fill="#d94862" opacity="0.85" stroke="#546e7a" stroke-width="2"/>
+    <text x="229" y="155" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#b71c1c">산성(붉은색)</text>
+    <rect x="275" y="78" width="58" height="62" rx="8" fill="#1c9a8e" opacity="0.85" stroke="#546e7a" stroke-width="2"/>
+    <text x="304" y="155" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#00695c">염기성(청록)</text>
+    <text x="382" y="106" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#4a148c">물결 파문 +</text>
+    <text x="382" y="126" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#4a148c">색 바로 변화!</text>
+  </g>
+
+  <!-- Panel 3: Pour / Drag Mount -->
+  <g transform="translate(30,265)">
+    <rect width="435" height="165" rx="16" fill="#e3f2fd" stroke="#90caf9" stroke-width="2"/>
+    <text x="18" y="32" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#1565c0">3. 드래그로 붓기 &amp; 올려놓기</text>
+    <g transform="translate(75,85) rotate(35)">
+      <rect x="-20" y="-28" width="40" height="52" rx="6" fill="#4fc3f7" opacity="0.8" stroke="#37474f" stroke-width="2"/>
+    </g>
+    <path d="M100 96 Q128 110 132 132" stroke="#29b6f6" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <rect x="112" y="106" width="56" height="44" rx="6" fill="#81d4fa" stroke="#37474f" stroke-width="2"/>
+    <text x="300" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#0d47a1">비커를 끌어다 놓으면:</text>
+    <text x="300" y="108" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#263238">• 다른 컵 위 → 기울여 20 mL 붓기</text>
+    <text x="300" y="130" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#263238">• 저울·수레·발열판 위 → 착! 올려놓기</text>
+  </g>
+
+  <!-- Panel 4: Cart Push & Remove Tool -->
+  <g transform="translate(495,265)">
+    <rect width="435" height="165" rx="16" fill="#fff3e0" stroke="#ffcc80" stroke-width="2"/>
+    <text x="18" y="32" font-family="system-ui, sans-serif" font-size="18" font-weight="800" fill="#e65100">4. 실험 수레 밀기 &amp; 도구 치우기</text>
+    <path d="M36 108 L86 108" stroke="#ff7043" stroke-width="8" stroke-linecap="round"/>
+    <polygon points="86,96 108,108 86,120" fill="#ff7043"/>
+    <rect x="120" y="88" width="90" height="30" rx="6" fill="#e39652" stroke="#5d4037" stroke-width="2"/>
+    <circle cx="140" cy="126" r="12" fill="#37474f"/>
+    <circle cx="190" cy="126" r="12" fill="#37474f"/>
+    <text x="320" y="88" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#bf360c">도구가 너무 많으면?</text>
+    <text x="320" y="112" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#3e2723">목록의 [× 치우기] 버튼이나</text>
+    <text x="320" y="134" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#3e2723">Delete 키로 바로 정리해요!</text>
+  </g>
+</svg>

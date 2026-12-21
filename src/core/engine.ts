@@ -95,7 +95,7 @@ export function createInitialLabAState(seed = 20260601): RoomState {
     {
       id: 'cart-1',
       type: 'cart',
-      label: '역학 수레 1',
+      label: '실험 수레 1',
       containerId: null,
       pose: { position: { x: -1.15, y: 0.08, z: 0.25 }, rotation: { x: 0, y: 0, z: 0 } },
       tare_g: 150,
@@ -564,6 +564,31 @@ export class ScienceLabEngine {
           working.tick += 1;
           stepPhysicsAndSensors(working, 0);
           return this.commit(beforeSnapshot, working, cmd, beforeSummary, 'SPAWN_OK', `${count}개 도구를 실험대에 놓았습니다.`, warnings, true);
+        }
+
+        case 'remove': {
+          const target = this.requireObj(working, cmd.id);
+          // Unmount any child objects sitting on top of the removed apparatus
+          for (const obj of working.objects) {
+            if (obj.containerId === target.id) {
+              obj.containerId = null;
+              obj.pose.position.y = 0.05;
+            }
+            if (obj.connections.includes(target.id)) {
+              obj.connections = obj.connections.filter((cid) => cid !== target.id);
+            }
+            if (obj.meta.probeTargetId === target.id) {
+              obj.meta.probeTargetId = null;
+            }
+          }
+          // Account for any disposed contents in environment so mass conservation holds strictly!
+          const discarded_g = getContentsMass_g(target) + (target.meta.outerCondensation_g ?? 0);
+          working.environment.spilledMass_g += discarded_g;
+          working.objects = working.objects.filter((o) => o.id !== target.id);
+          working.tick += 1;
+          stepPhysicsAndSensors(working, 0);
+          this.pushNotice(working, 'info', 'REMOVE_OK', `${target.label}을(를) 실험대에서 정리(제거)했습니다.`);
+          return this.commit(beforeSnapshot, working, cmd, beforeSummary, 'REMOVE_OK', `${target.label} 정리 완료`, warnings, true);
         }
 
         case 'move': {

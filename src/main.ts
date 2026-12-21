@@ -12,7 +12,7 @@ import { type EarthCommand, EarthEngine, type EarthState, type WeatherHandoffToR
 import { ScienceLabEngine } from './core/engine.ts';
 import { FirebaseClassroomAdapter } from './core/firebaseSync.ts';
 import { type LifeCommand, LifeEngine, type LifeState } from './core/life.ts';
-import type { ApparatusType, Command, LabMode, RoomId, RoomState } from './core/types.ts';
+import type { ApparatusType, Command, LabMode, LabObject, RoomId, RoomState } from './core/types.ts';
 import { AstronomySceneManager } from './render/AstronomySceneManager.ts';
 import { EarthSceneManager } from './render/EarthSceneManager.ts';
 import { LabSceneManager } from './render/LabSceneManager.ts';
@@ -57,6 +57,7 @@ const engineB = new EarthEngine(loadJson<EarthState>(STORAGE_KEY_B));
 const engineD = new LifeEngine(loadJson<LifeState>(STORAGE_KEY_D));
 
 let activeRoomTab: RoomId = 'A';
+let selectedObjectId: string | null = null;
 let armedTapTool: { type: ApparatusType; label?: string } | null = null;
 let sculptSign: 1 | -1 = 1;
 let sceneA!: LabSceneManager;
@@ -64,6 +65,108 @@ let sceneC!: AstronomySceneManager;
 let sceneB!: EarthSceneManager;
 let sceneD!: LifeSceneManager;
 let portalModal!: ClassroomPortalModal;
+
+function pickLiquidColorHex(obj?: LabObject, speciesId?: string): number {
+  if (speciesId === 'RED_CABBAGE_IND') return 0x7b4ba6;
+  if (speciesId === 'IODINE_SOL') return 0x9c5a18;
+  if (speciesId === 'CUSO4_SOL') return 0x2196f3;
+  if (speciesId === 'OIL') return 0xe6c153;
+  if (speciesId === 'SiO2') return 0xc8a46e;
+  if (speciesId === 'NaCl' || speciesId === 'C12H22O11' || speciesId === 'NaHCO3' || speciesId === 'CaCO3') return 0xf2f4f7;
+
+  if (obj) {
+    if (obj.meta.chemicalVisual === 'iodine_blue_black') return 0x1a237e;
+    if (obj.meta.chemicalVisual === 'limewater_milky') return 0xedf2f7;
+    if (obj.meta.chemicalVisual === 'copper_blue') return 0x2196f3;
+    if (obj.meta.indicatorColor && obj.meta.indicatorColor.family !== 'none') {
+      const parsed = Number.parseInt(obj.meta.indicatorColor.hex.replace('#', ''), 16);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    if (obj.contents.some((c) => c.speciesId === 'RED_CABBAGE_IND')) return 0x7b4ba6;
+    if (obj.contents.some((c) => c.speciesId === 'IODINE_SOL')) return 0x9c5a18;
+    if (obj.contents.some((c) => c.speciesId === 'CUSO4_SOL')) return 0x2196f3;
+    if (obj.contents.some((c) => c.speciesId === 'OIL')) return 0xe6c153;
+  }
+  return 0x4fc3f7;
+}
+
+function triggerSceneAnimationForCommand(cmd: Command, beforeState: RoomState, afterState: RoomState): void {
+  const findBefore = (id?: string) => (id ? beforeState.objects.find((o) => o.id === id) : undefined);
+  const findAfter = (id?: string) => (id ? afterState.objects.find((o) => o.id === id) : undefined);
+
+  if (cmd.action === 'dip_dropper') {
+    const src = findBefore(cmd.from);
+    const vol = cmd.amount ?? 5;
+    sceneA.playActionAnimation({
+      kind: 'dip_dropper',
+      actorId: cmd.id,
+      targetId: cmd.from,
+      colorHex: pickLiquidColorHex(src),
+      labelKo: `빨아들이기! +${vol} mL`
+    });
+  } else if (cmd.action === 'apply_dropper') {
+    const dropperId = cmd.id ?? cmd.from;
+    const dropper = findBefore(dropperId);
+    sceneA.playActionAnimation({
+      kind: 'apply_dropper',
+      actorId: dropperId,
+      targetId: cmd.to,
+      colorHex: pickLiquidColorHex(dropper),
+      labelKo: '방울 떨어뜨리기!'
+    });
+  } else if (cmd.action === 'transfer') {
+    const src = findBefore(cmd.from);
+    const amt = cmd.amount ?? 20;
+    sceneA.playActionAnimation({
+      kind: 'transfer',
+      actorId: cmd.from,
+      targetId: cmd.to,
+      colorHex: pickLiquidColorHex(src),
+      labelKo: `${amt} mL 기울여 붓기!`
+    });
+  } else if (cmd.action === 'stir') {
+    const tgt = findAfter(cmd.id);
+    sceneA.playActionAnimation({
+      kind: 'stir',
+      targetId: cmd.id,
+      colorHex: pickLiquidColorHex(tgt),
+      labelKo: '유리막대로 젓기!'
+    });
+  } else if (cmd.action === 'filter') {
+    const src = findBefore(cmd.from);
+    sceneA.playActionAnimation({
+      kind: 'filter',
+      actorId: cmd.from,
+      targetId: cmd.id ?? 'funnel-1',
+      receiverId: cmd.to ?? 'dish-1',
+      colorHex: pickLiquidColorHex(src),
+      labelKo: '거름종이 여과 중!'
+    });
+  } else if (cmd.action === 'add_species' || cmd.action === 'add_marble') {
+    const tgtId = cmd.to ?? cmd.id;
+    sceneA.playActionAnimation({
+      kind: 'add_species',
+      targetId: tgtId,
+      colorHex: pickLiquidColorHex(undefined, cmd.action === 'add_marble' ? 'CaCO3' : cmd.speciesId),
+      labelKo: cmd.action === 'add_marble' ? '대리석 투입!' : '시료 넣기!'
+    });
+  } else if (cmd.action === 'step_physics') {
+    const cartBefore = findBefore('cart-1');
+    const cartAfter = findAfter('cart-1');
+    if (
+      cartBefore &&
+      cartAfter &&
+      Math.abs((cartAfter.meta.position_m ?? 0) - (cartBefore.meta.position_m ?? 0)) > 1e-4
+    ) {
+      sceneA.playActionAnimation({
+        kind: 'push_cart',
+        targetId: 'cart-1',
+        colorHex: 0xff7043,
+        labelKo: '실험 수레 이동!'
+      });
+    }
+  }
+}
 
 function syncStudentToClassroom(stA: RoomState, stC: AstronomyState, stB: EarthState, stD: LifeState): void {
   if (activeSession.role !== 'student' || !activeSession.classCode || !activeSession.studentKey) return;
@@ -177,8 +280,17 @@ const refreshAll = (syncToClass = true) => {
 
 const hud = new HudController(appRoot, {
   onCommand: (cmd: Command) => {
-    engineA.execute(cmd);
+    const beforeState = engineA.getState();
+    const res = engineA.execute(cmd);
+    if (cmd.action === 'remove' && cmd.id && cmd.id === selectedObjectId) {
+      selectedObjectId = null;
+      hud.setSelectedId(null);
+      sceneA.setSelectedObject(null);
+    }
     refreshAll();
+    if (res.ok) {
+      triggerSceneAnimationForCommand(cmd, beforeState, res.state);
+    }
   },
   onAstroCommand: (cmd: AstroCommand) => {
     engineC.execute(cmd);
@@ -200,6 +312,7 @@ const hud = new HudController(appRoot, {
     refreshAll();
   },
   onSelectObject: (id) => {
+    selectedObjectId = id;
     hud.setSelectedId(id);
     sceneA.setSelectedObject(id);
     refreshAll(false);
@@ -307,6 +420,7 @@ classroomStore.subscribe(() => {
 
 sceneA = new LabSceneManager(hud.getCanvasHost(), {
   onSelectObject: (id) => {
+    selectedObjectId = id;
     hud.setSelectedId(id);
     sceneA.setSelectedObject(id);
     refreshAll(false);
@@ -320,8 +434,13 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     refreshAll();
   },
   onDropPour: (fromId, toId) => {
-    engineA.execute({ action: 'transfer', source: 'drag', from: fromId, to: toId, amount: 20, unit: 'mL' });
+    const beforeState = engineA.getState();
+    const cmd: Command = { action: 'transfer', source: 'drag', from: fromId, to: toId, amount: 20, unit: 'mL' };
+    const res = engineA.execute(cmd);
     refreshAll();
+    if (res.ok) {
+      triggerSceneAnimationForCommand(cmd, beforeState, res.state);
+    }
   },
   onTapBenchPlace: (worldPos) => {
     if (!armedTapTool) return;
@@ -375,6 +494,14 @@ window.addEventListener('keydown', (e) => {
     else if (activeRoomTab === 'B') engineB.undo();
     else if (activeRoomTab === 'D') engineD.undo();
     else engineA.undo();
+    refreshAll();
+  } else if (e.key === 'Delete' && activeRoomTab === 'A' && selectedObjectId) {
+    e.preventDefault();
+    const targetId = selectedObjectId;
+    selectedObjectId = null;
+    hud.setSelectedId(null);
+    sceneA.setSelectedObject(null);
+    engineA.execute({ action: 'remove', source: 'keyboard', id: targetId });
     refreshAll();
   } else if (e.key.toLowerCase() === 'r') {
     if (activeRoomTab === 'C') sceneC.resetCamera();

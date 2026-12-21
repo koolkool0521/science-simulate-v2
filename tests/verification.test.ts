@@ -13,7 +13,12 @@ import {
   computeAstronomyMetrics
 } from '../src/core/astronomy.ts';
 import { ALL_TASKS, toStudentTaskView } from '../src/core/catalog.ts';
-import { lookupVerifiedSolutionDensity, verifyAllEquationsBalanced } from '../src/core/chemistry.ts';
+import {
+  formatSpeciesAmountForStudent,
+  isLiquidSpecies,
+  lookupVerifiedSolutionDensity,
+  verifyAllEquationsBalanced
+} from '../src/core/chemistry.ts';
 import { ClassroomStore } from '../src/core/classroom.ts';
 import { parseToolChat } from '../src/core/commandParser.ts';
 import {
@@ -669,6 +674,53 @@ test('E2: Teacher auth, class creation + code, isolated student join, rubric mat
   assert.equal(summary.counts['2단계'], 1);
   assert.equal(summary.counts['1단계'], 1);
   assert.equal(summary.counts['보류(미제출)'], 1);
+});
+
+// 17. Kid-Friendly UX: Tool removal + mass conservation + undo, liquid mL units, and '실험 수레' rename
+test('E3: Tool remove unmounts children & conserves mass + undo, liquids show mL & solids g, cart renamed to 실험 수레', () => {
+  const engine = new ScienceLabEngine();
+
+  // Cart renamed to kid-friendly '실험 수레 1' and chat parser accepts '실험 수레'
+  const cart = engine.getState().objects.find((o) => o.id === 'cart-1')!;
+  assert.equal(cart.label, '실험 수레 1');
+  const parsedCart = parseToolChat('실험 수레 하나 줘');
+  assert.equal(parsedCart.status, 'command');
+  assert.equal(parsedCart.command?.action, 'spawn');
+  assert.equal(parsedCart.command?.apparatusType, 'cart');
+  assert.equal(parsedCart.command?.label, '실험 수레');
+
+  // Liquid units are displayed in mL; solid units remain in g
+  assert.equal(isLiquidSpecies('H2O'), true);
+  assert.equal(isLiquidSpecies('RED_CABBAGE_IND'), true);
+  assert.equal(isLiquidSpecies('NaCl'), false);
+  assert.equal(formatSpeciesAmountForStudent('H2O', 20), '물 20.0 mL');
+  assert.equal(formatSpeciesAmountForStudent('NaCl', 5), '소금 5.0 g');
+
+  // Mount cup-A onto scale-1, then remove scale-1:
+  // cup-A must be unmounted cleanly, global mass conserved, and Undo restores scale-1!
+  engine.execute({ action: 'mount', id: 'cup-A', containerId: 'scale-1' });
+  assert.equal(engine.getState().objects.find((o) => o.id === 'cup-A')!.containerId, 'scale-1');
+
+  const initialSystemMass = getSystemContentsMass_g(engine.getState().objects, engine.getState().environment);
+  const rmScale = engine.execute({ action: 'remove', id: 'scale-1' });
+  assert.equal(rmScale.ok, true);
+  assert.equal(rmScale.state.objects.some((o) => o.id === 'scale-1'), false);
+  assert.equal(rmScale.state.objects.find((o) => o.id === 'cup-A')!.containerId, null);
+  assert.ok(Math.abs(getSystemContentsMass_g(rmScale.state.objects, rmScale.state.environment) - initialSystemMass) < 1e-6);
+
+  // Removing a filled cup records discarded contents in spilledMass_g to maintain strict mass conservation
+  const rmCup = engine.execute({ action: 'remove', id: 'cup-A' });
+  assert.equal(rmCup.ok, true);
+  assert.equal(rmCup.state.objects.some((o) => o.id === 'cup-A'), false);
+  assert.ok(Math.abs(getSystemContentsMass_g(rmCup.state.objects, rmCup.state.environment) - initialSystemMass) < 1e-6);
+
+  // Undo restores cup-A and then scale-1
+  const undoCup = engine.undo();
+  assert.equal(undoCup.ok, true);
+  assert.equal(undoCup.state.objects.some((o) => o.id === 'cup-A'), true);
+  const undoScale = engine.undo();
+  assert.equal(undoScale.ok, true);
+  assert.equal(undoScale.state.objects.some((o) => o.id === 'scale-1'), true);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

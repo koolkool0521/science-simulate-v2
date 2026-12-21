@@ -182,6 +182,7 @@ export interface ObservationRecord {
 
 export type CommandAction =
   | 'spawn'
+  | 'remove'
   | 'move'
   | 'mount'
   | 'unmount'
