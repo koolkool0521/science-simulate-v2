@@ -1,0 +1,1120 @@
+import {
+  exportProcessLogJson,
+  generateAstronomyTeacherReview,
+  generateEarthTeacherReview,
+  generateLifeTeacherReview,
+  generateTeacherRubricReview
+} from '../core/assessment.ts';
+import type { AstroCommand, AstronomyState } from '../core/astronomy.ts';
+import { getTasksForRoom, ROOM_META, toStudentTaskView } from '../core/catalog.ts';
+import { CHEMICAL_RULES, EXTRA_INQUIRY_CARDS, SPECIES_CATALOG, verifyAllEquationsBalanced } from '../core/chemistry.ts';
+import { type DisambiguationOption, parseToolChat } from '../core/commandParser.ts';
+import type { ActiveSessionContext, StudentSessionRecord } from '../core/classroom.ts';
+import type { MistakeRecord } from '../core/diagnostics.ts';
+import { computeErosionMetrics, type EarthCommand, type EarthState } from '../core/earth.ts';
+import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState } from '../core/life.ts';
+import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
+import type { ApparatusType, Command, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
+import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
+import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
+import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
+import { renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
+
+export interface HudCallbacks {
+  onCommand: (cmd: Command) => void;
+  onAstroCommand: (cmd: AstroCommand) => void;
+  onEarthCommand: (cmd: EarthCommand) => void;
+  onLifeCommand: (cmd: LifeCommand) => void;
+  onUndo: () => void;
+  onSelectObject: (id: string | null) => void;
+  onArmTapPlace: (type: ApparatusType | null, label?: string) => void;
+  onFocusSelected: () => void;
+  onResetCamera: () => void;
+  onFocusEarth: () => void;
+  onResetAstroCamera: () => void;
+  onResetEarthCamera: () => void;
+  onResetLifeCamera: () => void;
+  onToggleSculptSign: (sign: 1 | -1) => void;
+  onToggleLowSpec: (enabled: boolean) => void;
+  onSwitchRoomTab: (roomId: RoomId) => void;
+  onCopySunlightToB: () => void;
+  onImportSunlightIntoB: () => void;
+  onExportWeatherToD: () => void;
+  onImportWeatherIntoD: () => void;
+  onOpenPortal: (tab?: 'teacher' | 'student') => void;
+}
+
+const CABINET_TOOLS: Array<{ type: ApparatusType; label: string }> = [
+  { type: 'beaker', label: '비커 (250mL)' },
+  { type: 'cup', label: '관찰 컵' },
+  { type: 'dropper', label: '스포이트' },
+  { type: 'cart', label: '역학 수레' },
+  { type: 'scale', label: '전자저울' },
+  { type: 'thermometer', label: '온도계' },
+  { type: 'funnel', label: '거름 깔때기' },
+  { type: 'evaporating_dish', label: '증발 접시' },
+  { type: 'hotplate', label: '가상 발열판' },
+  { type: 'gas_collector', label: '기체 포집기' },
+  { type: 'syringe', label: '가상 주사기' },
+  { type: 'color_chart', label: '지시약 색표' },
+  { type: 'battery', label: '전지 (1.5V)' },
+  { type: 'switch', label: '스위치' },
+  { type: 'bulb', label: '꼬마전구' },
+  { type: 'floater', label: '진하기 뜨개' }
+];
+
+export class HudController {
+  private root: HTMLElement;
+  private callbacks: HudCallbacks;
+  private canvasHostA!: HTMLElement;
+  private canvasHostC!: HTMLElement;
+  private canvasHostB!: HTMLElement;
+  private canvasHostD!: HTMLElement;
+  private astroGroundStrip!: HTMLElement;
+  private currentRoomTab: RoomId = 'A';
+  private selectedId: string | null = null;
+  private armedTool: ApparatusType | null = null;
+  private sculptSign: 1 | -1 = 1;
+  private lowSpec = false;
+  private teacherModalOpen = false;
+  private session: ActiveSessionContext = { role: 'guest' };
+  private studentRecord: StudentSessionRecord | null = null;
+  private disambiguation: DisambiguationOption[] | null = null;
+  private chatFeedback = '채팅으로 도구를 요청하거나 도구장에서 탭·드래그하세요.';
+  private anonymousSessionId = `anon-${Math.random().toString(36).slice(2, 8)}`;
+
+  constructor(root: HTMLElement, callbacks: HudCallbacks) {
+    this.root = root;
+    this.callbacks = callbacks;
+    this.mountSkeleton();
+  }
+
+  getCanvasHost(): HTMLElement {
+    return this.canvasHostA;
+  }
+
+  getAstroCanvasHost(): HTMLElement {
+    return this.canvasHostC;
+  }
+
+  getEarthCanvasHost(): HTMLElement {
+    return this.canvasHostB;
+  }
+
+  getLifeCanvasHost(): HTMLElement {
+    return this.canvasHostD;
+  }
+
+  getPortalModalRoot(): HTMLElement {
+    return this.root.querySelector('#portal-modal-root') as HTMLElement;
+  }
+
+  setSessionInfo(session: ActiveSessionContext, studentRecord: StudentSessionRecord | null): void {
+    this.session = session;
+    this.studentRecord = studentRecord;
+  }
+
+  setSculptSign(s: 1 | -1): void {
+    this.sculptSign = s;
+  }
+
+  setSelectedId(id: string | null): void {
+    this.selectedId = id;
+  }
+
+  setArmedTool(type: ApparatusType | null): void {
+    this.armedTool = type;
+  }
+
+  setRoomTab(roomId: RoomId): void {
+    this.currentRoomTab = roomId;
+  }
+
+  private mountSkeleton(): void {
+    this.root.innerHTML = `
+      <div class="app-shell">
+        <header class="topbar">
+          <div class="brand">
+            <span>Science Simulate v2</span>
+            <small>3D 가상 과학실</small>
+          </div>
+          <nav class="tab-group" id="room-tabs"></nav>
+          <div class="action-group" id="top-actions"></div>
+        </header>
+        <main class="workspace">
+          <aside class="sidebar left" id="left-panel"></aside>
+          <section class="viewport-col">
+            <div class="task-banner" id="task-banner"></div>
+            <div class="canvas-host" id="canvas-host-wrapper">
+              <div id="canvas-host-a" style="position:absolute;inset:0"></div>
+              <div id="canvas-host-c" style="position:absolute;inset:0;display:none"></div>
+              <div id="canvas-host-b" style="position:absolute;inset:0;display:none"></div>
+              <div id="canvas-host-d" style="position:absolute;inset:0;display:none"></div>
+              <div class="telemetry-pill" id="telemetry-pill"></div>
+              <div class="viewport-overlay-bar" id="viewport-bar"></div>
+              <div id="planned-overlay"></div>
+            </div>
+            <div class="astro-ground-strip" id="astro-ground-strip" style="display:none">
+              <canvas id="astro-sky-cv" width="320" height="126"></canvas>
+              <canvas id="astro-moon-cv" width="210" height="126"></canvas>
+              <canvas id="astro-north-cv" width="210" height="126"></canvas>
+            </div>
+          </section>
+          <aside class="sidebar right" id="right-panel"></aside>
+        </main>
+        <div id="modal-root"></div>
+        <div id="failure-modal-root"></div>
+        <div id="portal-modal-root"></div>
+      </div>
+    `;
+    this.canvasHostA = this.root.querySelector('#canvas-host-a') as HTMLElement;
+    this.canvasHostC = this.root.querySelector('#canvas-host-c') as HTMLElement;
+    this.canvasHostB = this.root.querySelector('#canvas-host-b') as HTMLElement;
+    this.canvasHostD = this.root.querySelector('#canvas-host-d') as HTMLElement;
+    this.astroGroundStrip = this.root.querySelector('#astro-ground-strip') as HTMLElement;
+
+    // Support drag-and-drop from tool cabinet onto the 3D Lab A canvas!
+    this.canvasHostA.addEventListener('dragover', (e) => e.preventDefault());
+    this.canvasHostA.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const rawType = e.dataTransfer?.getData('text/lab-tool') as ApparatusType | undefined;
+      const rawLabel = e.dataTransfer?.getData('text/lab-label') || undefined;
+      if (rawType) {
+        this.callbacks.onCommand({
+          action: 'spawn',
+          source: 'drag',
+          apparatusType: rawType,
+          count: 1,
+          label: rawLabel
+        });
+      }
+    });
+  }
+
+  render(
+    stateA: RoomState,
+    stateC: AstronomyState,
+    stateB: EarthState,
+    stateD: LifeState,
+    canUndoA: boolean,
+    canUndoC: boolean,
+    canUndoB: boolean,
+    canUndoD: boolean
+  ): void {
+    const tab = this.currentRoomTab;
+    this.canvasHostA.style.display = tab === 'A' ? 'block' : 'none';
+    this.canvasHostC.style.display = tab === 'C' ? 'block' : 'none';
+    this.canvasHostB.style.display = tab === 'B' ? 'block' : 'none';
+    this.canvasHostD.style.display = tab === 'D' ? 'block' : 'none';
+    this.astroGroundStrip.style.display = tab === 'C' ? 'grid' : 'none';
+
+    const canUndo = tab === 'C' ? canUndoC : tab === 'B' ? canUndoB : tab === 'D' ? canUndoD : canUndoA;
+    this.renderTopBar(stateA, stateC, stateB, stateD, canUndo);
+    this.renderTaskBanner(stateA, stateC, stateB, stateD);
+
+    if (tab === 'C') {
+      renderAstroLeftPanel(
+        this.root.querySelector('#left-panel')!,
+        stateC,
+        this.callbacks.onAstroCommand,
+        this.callbacks.onFocusEarth,
+        this.callbacks.onResetAstroCamera
+      );
+      renderAstroRightPanel(
+        this.root.querySelector('#right-panel')!,
+        stateC,
+        this.callbacks.onAstroCommand,
+        this.callbacks.onCopySunlightToB
+      );
+      this.renderAstroTelemetry(stateC);
+      const skyCv = this.root.querySelector('#astro-sky-cv') as HTMLCanvasElement;
+      const moonCv = this.root.querySelector('#astro-moon-cv') as HTMLCanvasElement;
+      const northCv = this.root.querySelector('#astro-north-cv') as HTMLCanvasElement;
+      drawGroundObserverCanvases(skyCv, moonCv, northCv, stateC);
+    } else if (tab === 'B') {
+      renderEarthLeftPanel(
+        this.root.querySelector('#left-panel')!,
+        stateB,
+        this.sculptSign,
+        this.callbacks.onToggleSculptSign,
+        this.callbacks.onEarthCommand,
+        this.callbacks.onResetEarthCamera
+      );
+      renderEarthRightPanel(
+        this.root.querySelector('#right-panel')!,
+        stateB,
+        this.callbacks.onEarthCommand,
+        this.callbacks.onImportSunlightIntoB,
+        this.callbacks.onExportWeatherToD
+      );
+      this.renderEarthTelemetry(stateB);
+    } else if (tab === 'D') {
+      renderLifeLeftPanel(
+        this.root.querySelector('#left-panel')!,
+        stateD,
+        this.callbacks.onLifeCommand,
+        this.callbacks.onResetLifeCamera
+      );
+      renderLifeRightPanel(
+        this.root.querySelector('#right-panel')!,
+        stateD,
+        this.callbacks.onLifeCommand,
+        this.callbacks.onImportWeatherIntoD
+      );
+      this.renderLifeTelemetry(stateD);
+    } else {
+      this.renderLeftPanel(stateA);
+      this.renderTelemetryAndOverlay(stateA);
+      this.renderRightPanel(stateA);
+    }
+    this.renderTeacherModal(stateA, stateC, stateB, stateD);
+    this.renderFailureModal(stateA.activeFailure);
+  }
+
+  private renderTopBar(
+    stateA: RoomState,
+    stateC: AstronomyState,
+    stateB: EarthState,
+    stateD: LifeState,
+    canUndo: boolean
+  ): void {
+    const tab = this.currentRoomTab;
+    const activeMode = tab === 'C' ? stateC.mode : tab === 'B' ? stateB.mode : tab === 'D' ? stateD.mode : stateA.mode;
+    const tabsEl = this.root.querySelector('#room-tabs')!;
+    const roomOrder: RoomId[] = ['A', 'C', 'B', 'D'];
+    tabsEl.innerHTML = roomOrder
+      .map((rid) => {
+        const meta = ROOM_META[rid];
+        const active = this.currentRoomTab === rid ? 'active' : '';
+        return `<button class="btn sm ${active}" data-room="${rid}">${rid} · ${meta.name} (${meta.count})</button>`;
+      })
+      .join('');
+    tabsEl.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rid = btn.getAttribute('data-room') as RoomId;
+        this.currentRoomTab = rid;
+        this.callbacks.onSwitchRoomTab(rid);
+      });
+    });
+
+    const actionsEl = this.root.querySelector('#top-actions')!;
+    const modes: Array<[LabMode, string]> = [
+      ['free', '자유 실험'],
+      ['practice', '연습'],
+      ['assessment', '평가']
+    ];
+    const isStudent = this.session.role === 'student';
+    const roleLabel =
+      isStudent
+        ? `${this.session.classCode} · ${this.session.studentNumber}번 ${this.session.studentName}`
+        : this.session.role === 'teacher'
+        ? `교사: ${this.session.teacherName}`
+        : '학급 평가 / 로그인';
+
+    actionsEl.innerHTML = `
+      <button class="btn sm primary" id="btn-open-portal">${roleLabel}</button>
+      ${
+        isStudent
+          ? ''
+          : modes
+              .map(
+                ([m, lbl]) =>
+                  `<button class="btn sm ${activeMode === m ? 'active' : ''}" data-mode="${m}">${lbl}</button>`
+              )
+              .join('')
+      }
+      <button class="btn sm ${this.lowSpec ? 'active' : ''}" id="btn-lowspec">저사양 ${this.lowSpec ? 'ON' : 'OFF'}</button>
+      <button class="btn sm" id="btn-undo" ${canUndo ? '' : 'disabled'}>되돌리기</button>
+      ${isStudent ? '' : '<button class="btn sm" id="btn-teacher">루브릭 요약</button>'}
+      <button class="btn sm danger" id="btn-reset">초기화</button>
+    `;
+
+    actionsEl.querySelector('#btn-open-portal')?.addEventListener('click', () => {
+      this.callbacks.onOpenPortal(isStudent ? 'student' : 'teacher');
+    });
+
+    actionsEl.querySelectorAll('[data-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const m = b.getAttribute('data-mode') as LabMode;
+        if (tab === 'C') this.callbacks.onAstroCommand({ action: 'set_mode', mode: m });
+        else if (tab === 'B') this.callbacks.onEarthCommand({ action: 'set_mode', mode: m });
+        else if (tab === 'D') this.callbacks.onLifeCommand({ action: 'set_mode', mode: m });
+        else this.callbacks.onCommand({ action: 'set_mode', source: 'ui', mode: m });
+      });
+    });
+    actionsEl.querySelector('#btn-lowspec')?.addEventListener('click', () => {
+      this.lowSpec = !this.lowSpec;
+      this.callbacks.onToggleLowSpec(this.lowSpec);
+    });
+    actionsEl.querySelector('#btn-undo')?.addEventListener('click', () => this.callbacks.onUndo());
+    actionsEl.querySelector('#btn-teacher')?.addEventListener('click', () => {
+      this.teacherModalOpen = true;
+      this.renderTeacherModal(stateA, stateC, stateB, stateD);
+    });
+    actionsEl.querySelector('#btn-reset')?.addEventListener('click', () => {
+      if (window.confirm('현재 실험실만 초기 상태로 되돌릴까요? (저장된 관찰 기록과 다른 방 상태는 보존됩니다)')) {
+        if (tab === 'C') this.callbacks.onAstroCommand({ action: 'reset_room', confirmReset: true });
+        else if (tab === 'B') this.callbacks.onEarthCommand({ action: 'reset_room', confirmReset: true });
+        else if (tab === 'D') this.callbacks.onLifeCommand({ action: 'reset_room', confirmReset: true });
+        else this.callbacks.onCommand({ action: 'reset_room', source: 'ui', confirmReset: true });
+      }
+    });
+  }
+
+  private renderTaskBanner(
+    stateA: RoomState,
+    stateC: AstronomyState,
+    stateB: EarthState,
+    stateD: LifeState
+  ): void {
+    const el = this.root.querySelector('#task-banner')!;
+    const roomTasks = getTasksForRoom(this.currentRoomTab);
+    const activeTaskId =
+      this.currentRoomTab === 'C'
+        ? stateC.activeTaskId
+        : this.currentRoomTab === 'B'
+        ? stateB.activeTaskId
+        : this.currentRoomTab === 'D'
+        ? stateD.activeTaskId
+        : stateA.activeTaskId;
+    const activeView = toStudentTaskView(activeTaskId);
+
+    el.innerHTML = `
+      <div>
+        <div class="task-question">${activeView.id} · ${activeView.question}</div>
+        <small style="color: var(--muted)">
+          [${activeView.unit} / ${activeView.type}] · 주제를 바꿔도 현재 실험실 상태는 초기화되지 않습니다.
+        </small>
+      </div>
+      <select id="task-select" aria-label="탐구 주제 선택">
+        ${roomTasks
+          .map(
+            (t) =>
+              `<option value="${t.id}" ${t.id === activeTaskId ? 'selected' : ''}>${t.id} · ${t.q}</option>`
+          )
+          .join('')}
+      </select>
+    `;
+
+    const sel = el.querySelector('#task-select') as HTMLSelectElement;
+    sel.addEventListener('change', () => {
+      if (this.currentRoomTab === 'C') {
+        this.callbacks.onAstroCommand({ action: 'switch_task', taskId: sel.value });
+      } else if (this.currentRoomTab === 'B') {
+        this.callbacks.onEarthCommand({ action: 'switch_task', taskId: sel.value });
+      } else if (this.currentRoomTab === 'D') {
+        this.callbacks.onLifeCommand({ action: 'switch_task', taskId: sel.value });
+      } else {
+        this.callbacks.onCommand({ action: 'switch_task', source: 'ui', taskId: sel.value });
+      }
+    });
+  }
+
+  private renderLifeTelemetry(stateD: LifeState): void {
+    const plant = evaluatePlantGrowth(stateD.expWater, stateD.expLight, stateD.plantDayIdx);
+    const fw = analyzeFoodWeb(stateD.foodWebLinks);
+    const pill = this.root.querySelector('#telemetry-pill')!;
+    pill.innerHTML = `
+      <div><b>생명과학실 · tick ${stateD.tick}</b> (${stateD.branchId})</div>
+      <div>화분: 실험 ${plant.pots[0].height_cm}cm(${plant.pots[0].leafStateKo}) / 기준 ${plant.pots[1].height_cm}cm</div>
+      <div>먹이 그물: 고유 생물 ${fw.uniqueOrganismCount}종 · 팔 ${stateD.elbowAngle_deg}°</div>
+      <small style="color:#a7ffeb">고정 표본·예시 자료 (실제 관찰 별도 확인)</small>
+    `;
+    const bar = this.root.querySelector('#viewport-bar')!;
+    bar.innerHTML = '';
+    const plannedEl = this.root.querySelector('#planned-overlay')!;
+    plannedEl.innerHTML = '';
+  }
+
+  private renderEarthTelemetry(stateB: EarthState): void {
+    const er = computeErosionMetrics(stateB.slopeStep, stateB.flowStep, stateB.timeStep);
+    const pill = this.root.querySelector('#telemetry-pill')!;
+    pill.innerHTML = `
+      <div><b>지구환경실 · tick ${stateB.tick}</b> (${stateB.branchId})</div>
+      <div>보존 합계: ${er.remain.toFixed(1)} + ${er.deposit.toFixed(1)} + ${er.out.toFixed(1)} = <b>100.0</b></div>
+      <div>지층 ${stateB.strataLayers.length}층 (회전 ${stateB.strataRotation_deg.toFixed(0)}°)</div>
+      <small style="color:#a7ffeb">지형 클릭 시 조각 가능</small>
+    `;
+    const bar = this.root.querySelector('#viewport-bar')!;
+    bar.innerHTML = '';
+    const plannedEl = this.root.querySelector('#planned-overlay')!;
+    plannedEl.innerHTML = '';
+  }
+
+  private renderAstroTelemetry(stateC: AstronomyState): void {
+    const pill = this.root.querySelector('#telemetry-pill')!;
+    pill.innerHTML = `
+      <div><b>천체 조작실 · tick ${stateC.tick}</b> (${stateC.branchId})</div>
+      <div>축 ${stateC.axialTilt_deg.toFixed(2)}° · 공전 ${stateC.orbitAngle_deg.toFixed(0)}° · 자전 ${stateC.spinAngle_deg.toFixed(0)}°</div>
+      <div>위도 ${stateC.observerLat_deg.toFixed(0)}° · 달 이각 ${stateC.moonAngle_deg.toFixed(0)}°</div>
+      <small style="color:#a7ffeb">카메라 회전 시 달 위상·고도 불변</small>
+    `;
+    const bar = this.root.querySelector('#viewport-bar')!;
+    bar.innerHTML = '';
+    const plannedEl = this.root.querySelector('#planned-overlay')!;
+    plannedEl.innerHTML = '';
+  }
+
+  private renderLeftPanel(state: RoomState): void {
+    const el = this.root.querySelector('#left-panel')!;
+    const studentView = toStudentTaskView(state.activeTaskId);
+    const recommended = new Set(studentView.recommendedTools);
+
+    el.innerHTML = `
+      <div class="card">
+        <h3>채팅 도구 호출</h3>
+        <div class="chat-row">
+          <input id="chat-input" type="text" placeholder="예: 비커 두 개, 스포이트" aria-label="실험 도구 요청" />
+          <button class="btn primary sm" id="chat-send">호출</button>
+        </div>
+        <div class="notice">${this.chatFeedback}</div>
+        ${
+          this.disambiguation
+            ? `<div class="inspector-row" id="disambig-list">
+                ${this.disambiguation
+                  .map(
+                    (opt, idx) =>
+                      `<button class="btn sm" data-disambig="${idx}">${opt.label}</button>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+      </div>
+
+      <div class="card">
+        <h3>도구장 <small>(드래그 또는 탭 후 실험대 탭)</small></h3>
+        <div class="tool-grid" id="tool-grid">
+          ${CABINET_TOOLS.map((t) => {
+            const cls = [
+              'tool-tile',
+              recommended.has(t.type) ? 'recommended' : '',
+              this.armedTool === t.type ? 'armed' : ''
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return `<button class="${cls}" draggable="true" data-tool="${t.type}" data-label="${t.label}">
+              <span>${t.label}</span>
+              ${recommended.has(t.type) ? '<small style="color:var(--primary)">추천</small>' : ''}
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>실험대 물체 목록 (${state.objects.length})</h3>
+        <div class="inspector-row" id="obj-list">
+          ${state.objects
+            .map(
+              (o) =>
+                `<button class="btn sm ${this.selectedId === o.id ? 'active' : ''}" data-pick="${o.id}" style="width:100%;justify-content:space-between">
+                  <span>${o.label}</span>
+                  <small>${getContentsMass_g(o).toFixed(1)}g</small>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+
+    // Chat submit
+    const chatInput = el.querySelector('#chat-input') as HTMLInputElement;
+    const submitChat = () => {
+      const parsed = parseToolChat(chatInput.value);
+      this.chatFeedback = parsed.message;
+      chatInput.value = '';
+      if (parsed.status === 'command' && parsed.command) {
+        this.disambiguation = null;
+        this.callbacks.onCommand(parsed.command);
+      } else if (parsed.status === 'ambiguous' && parsed.candidates) {
+        this.disambiguation = parsed.candidates;
+        this.renderLeftPanel(state);
+      } else {
+        this.disambiguation = null;
+        this.renderLeftPanel(state);
+      }
+    };
+    el.querySelector('#chat-send')?.addEventListener('click', submitChat);
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitChat();
+    });
+
+    // Disambiguation pick
+    el.querySelectorAll('[data-disambig]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-disambig'));
+        const opt = this.disambiguation?.[idx];
+        this.disambiguation = null;
+        if (opt) {
+          this.chatFeedback = `${opt.label}을(를) 실험대에 놓았습니다.`;
+          this.callbacks.onCommand(opt.command);
+        }
+      });
+    });
+
+    // Tool cabinet drag & tap-to-place
+    el.querySelectorAll('[data-tool]').forEach((tile) => {
+      const type = tile.getAttribute('data-tool') as ApparatusType;
+      const label = tile.getAttribute('data-label') || type;
+      tile.addEventListener('dragstart', (ev) => {
+        const de = ev as DragEvent;
+        de.dataTransfer?.setData('text/lab-tool', type);
+        de.dataTransfer?.setData('text/lab-label', label);
+      });
+      tile.addEventListener('click', () => {
+        if (this.armedTool === type) {
+          this.armedTool = null;
+          this.callbacks.onArmTapPlace(null);
+        } else {
+          this.armedTool = type;
+          this.callbacks.onArmTapPlace(type, label);
+        }
+        this.renderLeftPanel(state);
+      });
+    });
+
+    // Pick object from list
+    el.querySelectorAll('[data-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectObject(btn.getAttribute('data-pick'));
+      });
+    });
+  }
+
+  private renderTelemetryAndOverlay(state: RoomState): void {
+    const pill = this.root.querySelector('#telemetry-pill')!;
+    const sysMass = getSystemContentsMass_g(state.objects, state.environment);
+    const cart = state.objects.find((o) => o.id === 'cart-1');
+    const gas = state.objects.find((o) => o.id === 'gas-1');
+    const scale = state.objects.find((o) => o.id === 'scale-1');
+    pill.innerHTML = `
+      <div><b>tick ${state.tick}</b> · 가지 ${state.branchId}</div>
+      <div>시스템 보존 질량: <b>${sysMass.toFixed(4)} g</b></div>
+      <div>방출 CO₂: <b>${state.environment.escapedGas_g.toFixed(4)} g</b> (${(gas?.meta.collectedGasVolume_mL ?? 0).toFixed(1)} mL)</div>
+      <div>증발 수증기: <b>${state.environment.evaporatedWater_g.toFixed(2)} g</b></div>
+      ${cart ? `<div>수레 가속도: <b>${(cart.meta.accel_m_s2 ?? 0).toFixed(2)} m/s²</b> (총 ${getRecursiveTotalMass_g(cart.id, state.objects).toFixed(2)} g)</div>` : ''}
+      ${scale ? `<div>저울 표시: <b>${(scale.meta.lastReading_g ?? 0).toFixed(2)} g</b></div>` : ''}
+    `;
+
+    const bar = this.root.querySelector('#viewport-bar')!;
+    bar.innerHTML = `
+      <button class="btn sm" id="btn-focus">선택 물체 확대</button>
+      <button class="btn sm" id="btn-cam-reset">카메라 원위치</button>
+      <button class="btn sm primary" id="btn-step">물리 10틱 실행</button>
+      <button class="btn sm" id="btn-preset-c01">C01 통합 시나리오 적용</button>
+      <button class="btn sm" id="btn-swap-mystery">시료 A/B 위치 바꾸기</button>
+    `;
+    bar.querySelector('#btn-focus')?.addEventListener('click', () => this.callbacks.onFocusSelected());
+    bar.querySelector('#btn-cam-reset')?.addEventListener('click', () => this.callbacks.onResetCamera());
+    bar.querySelector('#btn-step')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'step_physics', source: 'ui', amount: 10 })
+    );
+    bar.querySelector('#btn-preset-c01')?.addEventListener('click', () => {
+      // Runs 00_README.md Scenario A1: 5 mmol C2H4O2 + 3 mmol NaHCO3 into beaker-1 (on cart-1, 150g water)
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: 'beaker-1', param: 'set_solute_mmol', speciesId: 'C2H4O2', value: 5 });
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: 'beaker-1', param: 'set_solute_mmol', speciesId: 'NaHCO3', value: 3 });
+    });
+    bar.querySelector('#btn-swap-mystery')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'swap_mystery_labels', source: 'ui' })
+    );
+
+    const plannedEl = this.root.querySelector('#planned-overlay')!;
+    plannedEl.innerHTML = '';
+  }
+
+  private renderRightPanel(state: RoomState): void {
+    const el = this.root.querySelector('#right-panel')!;
+    const selected = this.selectedId ? state.objects.find((o) => o.id === this.selectedId) ?? null : null;
+    const latestNotice = state.statusLog[0];
+
+    const feedbackBanner =
+      this.session.role === 'student' && this.studentRecord?.teacherFeedbackKo
+        ? `<div class="notice" style="background:#e8f4ff;border-color:#5b9bd5;color:#0e3d6b">
+            <b>선생님 피드백 (${this.studentRecord.teacherConfirmedLevel ?? this.studentRecord.recommendedLevel})</b>
+            <div>${this.studentRecord.teacherFeedbackKo}</div>
+           </div>`
+        : '';
+
+    const mistakeBadge =
+      state.mistakes.length > 0
+        ? `<details class="card">
+            <summary style="cursor:pointer;font-weight:700;color:var(--danger)">실험 실수·실패 진단 기록 (${state.mistakes.length}건)</summary>
+            ${state.mistakes
+              .slice(0, 5)
+              .map(
+                (m) => `<div class="notice ${m.severity === 'failure' ? 'blocked' : 'warning'}">
+                  <b>${m.titleKo}</b>
+                  <div>${m.whyFailedKo}</div>
+                  <small>해결: ${m.howToFixKo}</small>
+                </div>`
+              )
+              .join('')}
+          </details>`
+        : '';
+
+    el.innerHTML = `
+      ${feedbackBanner}
+      ${
+        latestNotice
+          ? `<div class="notice ${latestNotice.severity}">${latestNotice.message}</div>`
+          : ''
+      }
+      ${mistakeBadge}
+      <div class="card" id="inspector-card">
+        <h3>선택 도구 조작</h3>
+        ${selected ? this.buildInspectorHtml(selected, state) : '<p style="margin:0;color:var(--muted)">3D 실험대의 기구를 탭하거나 왼쪽 목록에서 선택해 조작하세요.</p>'}
+      </div>
+
+      <div class="card">
+        <h3>관찰 노트 및 수행 기록 (${state.observations.length})</h3>
+        ${
+          state.activeTaskId === '6-1-01'
+            ? `<div class="inspector-row">
+                <label style="flex:1">시료 A 판정
+                  <select id="cls-a" style="width:100%">
+                    <option value="">선택</option>
+                    <option value="산성">산성</option>
+                    <option value="염기성">염기성</option>
+                    <option value="중성">중성</option>
+                  </select>
+                </label>
+                <label style="flex:1">시료 B 판정
+                  <select id="cls-b" style="width:100%">
+                    <option value="">선택</option>
+                    <option value="산성">산성</option>
+                    <option value="염기성">염기성</option>
+                    <option value="중성">중성</option>
+                  </select>
+                </label>
+              </div>`
+            : ''
+        }
+        <textarea id="obs-note" rows="3" placeholder="관찰한 색 변화, 무게, 부피, 빠르기 등 근거를 적어 주세요." style="width:100%;border:1px solid var(--border);border-radius:10px;padding:8px"></textarea>
+        <button class="btn primary" id="btn-save-obs">관찰 스냅샷 저장</button>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto">
+          ${state.observations
+            .slice(0, 6)
+            .map(
+              (o) => `<div class="obs-item">
+                <b>[${o.taskId} · tick ${o.tick}]</b> ${o.studentNote}
+                ${o.classification ? `<div>분류: ${Object.entries(o.classification).map(([k, v]) => `${k}=${v}`).join(', ')}</div>` : ''}
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <details class="card">
+        <summary style="cursor:pointer;font-weight:700;color:var(--primary-dark)">교과 밖 자유 탐구 설명 카드</summary>
+        ${EXTRA_INQUIRY_CARDS.map(
+          (c) => `<div class="obs-item"><b>${c.title}</b><div>${c.summary}</div></div>`
+        ).join('')}
+      </details>
+    `;
+
+    this.bindInspectorEvents(el, selected, state);
+
+    el.querySelector('#btn-save-obs')?.addEventListener('click', () => {
+      const noteEl = el.querySelector('#obs-note') as HTMLTextAreaElement;
+      const clsA = (el.querySelector('#cls-a') as HTMLSelectElement | null)?.value;
+      const clsB = (el.querySelector('#cls-b') as HTMLSelectElement | null)?.value;
+      const classification: Record<string, string> | undefined =
+        clsA || clsB ? { '시료 A': clsA || '미선택', '시료 B': clsB || '미선택' } : undefined;
+      this.callbacks.onCommand({
+        action: 'record_observation',
+        source: 'ui',
+        note: noteEl.value,
+        classification
+      });
+    });
+  }
+
+  private buildInspectorHtml(obj: LabObject, state: RoomState): string {
+    const contentsMass = getContentsMass_g(obj);
+    const totalMass = getRecursiveTotalMass_g(obj.id, state.objects);
+    const tempC = kelvinToCelsius(obj.temp_K);
+    const vessels = state.objects.filter(
+      (o) => o.id !== obj.id && ['beaker', 'cup', 'evaporating_dish', 'funnel'].includes(o.type)
+    );
+    const mounts = state.objects.filter(
+      (o) => o.id !== obj.id && ['cart', 'scale', 'hotplate'].includes(o.type)
+    );
+
+    const ind = obj.meta.indicatorColor;
+    const indBadge =
+      ind && ind.family !== 'none'
+        ? `<div class="swatch" style="background:${ind.hex}">${ind.labelKo} · 무늬(${ind.pattern})</div>
+           <small style="color:var(--muted)">${ind.caveat}</small>`
+        : '';
+
+    const contentsText =
+      obj.contents.length === 0
+        ? '비어 있음'
+        : obj.contents
+            .map((c) => `${SPECIES_CATALOG[c.speciesId]?.studentNameKo ?? c.speciesId} ${c.mass_g.toFixed(2)} g`)
+            .join(', ');
+
+    let specificControls = '';
+
+    if (['beaker', 'cup', 'evaporating_dish'].includes(obj.type)) {
+      specificControls = `
+        <small style="color:var(--primary)">팁: 3D 실험대에서 용기를 저울·수레·발열판 위로 드래그해 올리거나 다른 컵 위로 끌어 20mL를 바로 부을 수 있습니다.</small>
+        <div class="inspector-row">
+          <select id="add-species-sel" style="flex:1">
+            <option value="H2O">물 (20 g)</option>
+            <option value="VINEGAR_SIM">가상 식초 · 산성 (20 g)</option>
+            <option value="SOAP_SIM">가상 비눗물 · 염기성 (20 g)</option>
+            <option value="RED_CABBAGE_IND">양배추 지시약 (5 g)</option>
+            <option value="STARCH_SOL">녹말 용액 (15 g)</option>
+            <option value="IODINE_SOL">아이오딘 용액 (3 g)</option>
+            <option value="LIMEWATER">석회수 (20 g)</option>
+            <option value="CUSO4_SOL">황산 구리(II) 용액 (15 g)</option>
+            <option value="NaCl">소금 (5 g)</option>
+            <option value="C12H22O11">설탕 (10 g)</option>
+            <option value="SiO2">모래 (5 g)</option>
+            <option value="OIL">식용유 (15 g)</option>
+            <option value="BLEACH_SIM">염소계 표백제 · 안전 교육 시료 (10 g)</option>
+          </select>
+          <button class="btn sm primary" id="btn-add-species">투입</button>
+        </div>
+        <div class="inspector-row">
+          <select id="pour-target" style="flex:1">
+            ${vessels.map((v) => `<option value="${v.id}">${v.label}</option>`).join('')}
+          </select>
+          <button class="btn sm" id="btn-pour">20 mL 붓기</button>
+        </div>
+        <div class="inspector-row">
+          <select id="mount-target" style="flex:1">
+            <option value="">실험대 바닥</option>
+            ${mounts.map((m) => `<option value="${m.id}" ${obj.containerId === m.id ? 'selected' : ''}>${m.label} 위에 올리기</option>`).join('')}
+          </select>
+          <button class="btn sm" id="btn-mount">배치</button>
+        </div>
+        <div class="inspector-row">
+          <button class="btn sm" id="btn-stir">젓기</button>
+          <button class="btn sm" id="btn-marble">대리석 조각 넣기</button>
+          <button class="btn sm" id="btn-evap">물 증발시키기</button>
+          <button class="btn sm ${obj.meta.isSealed ? 'active' : ''}" id="btn-seal">${obj.meta.isSealed ? '뚜껑 열기' : '뚜껑 닫기(밀폐)'}</button>
+        </div>
+      `;
+    } else if (obj.type === 'dropper') {
+      const sources = state.objects.filter((o) => ['reagent_bottle', 'cup', 'beaker'].includes(o.type));
+      const targets = state.objects.filter((o) => ['cup', 'beaker', 'evaporating_dish'].includes(o.type));
+      specificControls = `
+        ${obj.meta.contaminationWarning ? `<div class="notice warning">${obj.meta.contaminationWarning}</div>` : ''}
+        <div class="inspector-row">
+          <select id="dip-src" style="flex:1">
+            ${sources.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
+          </select>
+          <button class="btn sm" id="btn-dip">채취</button>
+        </div>
+        <div class="inspector-row">
+          <select id="drop-dst" style="flex:1">
+            ${targets.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
+          </select>
+          <button class="btn sm primary" id="btn-drop">5방울 떨어뜨리기</button>
+        </div>
+        <button class="btn sm" id="btn-replace-dropper">새 스포이트로 교체</button>
+      `;
+    } else if (obj.type === 'funnel') {
+      const sources = state.objects.filter((o) => ['beaker', 'cup'].includes(o.type));
+      const receivers = state.objects.filter((o) => ['evaporating_dish', 'beaker', 'cup'].includes(o.type));
+      specificControls = `
+        <div class="inspector-row">
+          <select id="flt-src" style="flex:1">
+            ${sources.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
+          </select>
+          <select id="flt-dst" style="flex:1">
+            ${receivers.map((r) => `<option value="${r.id}">${r.label}</option>`).join('')}
+          </select>
+        </div>
+        <button class="btn sm primary" id="btn-filter">거름종이로 여과 실행</button>
+      `;
+    } else if (obj.type === 'cart') {
+      specificControls = `
+        <div class="inspector-row">
+          <label style="width:100%">알짜힘 (N): <b>${(obj.meta.netForce_N ?? 0).toFixed(1)} N</b>
+            <input type="range" id="cart-force" min="0" max="5" step="0.5" value="${obj.meta.netForce_N ?? 1}" style="width:100%" />
+          </label>
+        </div>
+        <div>가속도: <b>${(obj.meta.accel_m_s2 ?? 0).toFixed(3)} m/s²</b> · 위치: ${(obj.meta.position_m ?? 0).toFixed(2)} m</div>
+      `;
+    } else if (obj.type === 'gas_collector') {
+      const gTemp = kelvinToCelsius(obj.meta.gasTemp_K ?? obj.temp_K);
+      specificControls = `
+        <div class="inspector-row">
+          <label style="width:100%">기체 온도: <b>${gTemp.toFixed(1)} ℃</b>
+            <input type="range" id="gas-temp" min="15" max="35" step="1" value="${gTemp.toFixed(0)}" style="width:100%" />
+          </label>
+        </div>
+        <div>포집 기체 부피: <b>${(obj.meta.collectedGasVolume_mL ?? 0).toFixed(2)} mL</b> (1기압 이상기체 모형)</div>
+      `;
+    } else if (obj.type === 'scale') {
+      specificControls = `
+        <div>저울 표시값: <b>${(obj.meta.lastReading_g ?? 0).toFixed(2)} g</b></div>
+        <button class="btn sm primary" id="btn-zero">영점 조절 (Tare)</button>
+      `;
+    } else if (obj.type === 'hotplate') {
+      specificControls = `
+        <div class="inspector-row">
+          <label style="width:100%">가열 출력: <b>${(obj.meta.power_W ?? 0).toFixed(0)} W</b>
+            <input type="range" id="hp-power" min="0" max="300" step="50" value="${obj.meta.power_W ?? 0}" style="width:100%" />
+          </label>
+        </div>
+      `;
+    } else if (obj.type === 'thermometer') {
+      const targets = state.objects.filter((o) => ['beaker', 'cup', 'evaporating_dish'].includes(o.type));
+      specificControls = `
+        <div>측정 온도: <b>${tempC.toFixed(1)} ℃</b></div>
+        <div class="inspector-row">
+          <select id="probe-target" style="flex:1">
+            <option value="">실내 공기</option>
+            ${targets.map((t) => `<option value="${t.id}" ${obj.meta.probeTargetId === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
+          </select>
+          <button class="btn sm" id="btn-probe">측정 대상 변경</button>
+        </div>
+      `;
+    }
+
+    return `
+      <div><b>${obj.label}</b> <small>(${obj.id})</small></div>
+      <div style="font-size:12px;color:var(--muted)">
+        내용물: ${contentsText}<br/>
+        내용물 질량: ${contentsMass.toFixed(2)} g · 총 질량: ${totalMass.toFixed(2)} g · 온도: ${tempC.toFixed(1)} ℃
+      </div>
+      ${indBadge}
+      ${specificControls}
+    `;
+  }
+
+  private bindInspectorEvents(el: Element, obj: LabObject | null, _state: RoomState): void {
+    if (!obj) return;
+
+    el.querySelector('#btn-add-species')?.addEventListener('click', () => {
+      const sp = (el.querySelector('#add-species-sel') as HTMLSelectElement).value;
+      const defaultAmounts: Record<string, number> = {
+        H2O: 20,
+        VINEGAR_SIM: 20,
+        SOAP_SIM: 20,
+        RED_CABBAGE_IND: 5,
+        STARCH_SOL: 15,
+        IODINE_SOL: 3,
+        LIMEWATER: 20,
+        CUSO4_SOL: 15,
+        NaCl: 5,
+        C12H22O11: 10,
+        SiO2: 5,
+        OIL: 15,
+        BLEACH_SIM: 10
+      };
+      this.callbacks.onCommand({
+        action: 'add_species',
+        source: 'ui',
+        to: obj.id,
+        speciesId: sp,
+        amount: defaultAmounts[sp] ?? 10,
+        unit: 'g'
+      });
+    });
+
+    el.querySelector('#btn-pour')?.addEventListener('click', () => {
+      const to = (el.querySelector('#pour-target') as HTMLSelectElement).value;
+      if (to) this.callbacks.onCommand({ action: 'transfer', source: 'ui', from: obj.id, to, amount: 20, unit: 'mL' });
+    });
+
+    el.querySelector('#btn-mount')?.addEventListener('click', () => {
+      const target = (el.querySelector('#mount-target') as HTMLSelectElement).value;
+      if (target) {
+        this.callbacks.onCommand({ action: 'mount', source: 'ui', id: obj.id, containerId: target });
+      } else {
+        this.callbacks.onCommand({ action: 'unmount', source: 'ui', id: obj.id });
+      }
+    });
+
+    el.querySelector('#btn-stir')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'stir', source: 'ui', id: obj.id })
+    );
+    el.querySelector('#btn-marble')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'add_marble', source: 'ui', to: obj.id })
+    );
+    el.querySelector('#btn-evap')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'evaporate', source: 'ui', id: obj.id, value: 1.0 })
+    );
+    el.querySelector('#btn-seal')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'isSealed', value: !obj.meta.isSealed })
+    );
+
+    el.querySelector('#btn-dip')?.addEventListener('click', () => {
+      const from = (el.querySelector('#dip-src') as HTMLSelectElement).value;
+      this.callbacks.onCommand({ action: 'dip_dropper', source: 'ui', id: obj.id, from, amount: 5 });
+    });
+    el.querySelector('#btn-drop')?.addEventListener('click', () => {
+      const to = (el.querySelector('#drop-dst') as HTMLSelectElement).value;
+      this.callbacks.onCommand({ action: 'apply_dropper', source: 'ui', id: obj.id, to, amount: 5 });
+    });
+    el.querySelector('#btn-replace-dropper')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'replace_dropper', source: 'ui', id: obj.id })
+    );
+
+    el.querySelector('#btn-filter')?.addEventListener('click', () => {
+      const from = (el.querySelector('#flt-src') as HTMLSelectElement).value;
+      const to = (el.querySelector('#flt-dst') as HTMLSelectElement).value;
+      this.callbacks.onCommand({ action: 'filter', source: 'ui', id: obj.id, from, to });
+    });
+
+    el.querySelector('#cart-force')?.addEventListener('change', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'netForce_N', value: val });
+    });
+    el.querySelector('#gas-temp')?.addEventListener('change', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'gasTemp_C', value: val });
+    });
+    el.querySelector('#btn-zero')?.addEventListener('click', () =>
+      this.callbacks.onCommand({ action: 'zero_scale', source: 'ui', id: obj.id })
+    );
+    el.querySelector('#hp-power')?.addEventListener('change', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'power_W', value: val });
+    });
+    el.querySelector('#btn-probe')?.addEventListener('click', () => {
+      const target = (el.querySelector('#probe-target') as HTMLSelectElement).value;
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'probeTargetId', value: target });
+    });
+  }
+
+  private renderTeacherModal(
+    stateA: RoomState,
+    stateC: AstronomyState,
+    stateB: EarthState,
+    stateD: LifeState
+  ): void {
+    const root = this.root.querySelector('#modal-root')!;
+    if (!this.teacherModalOpen) {
+      root.innerHTML = '';
+      return;
+    }
+
+    const tab = this.currentRoomTab;
+    const review =
+      tab === 'C'
+        ? generateAstronomyTeacherReview(stateC)
+        : tab === 'B'
+        ? generateEarthTeacherReview(stateB)
+        : tab === 'D'
+        ? generateLifeTeacherReview(stateD)
+        : generateTeacherRubricReview(stateA);
+    const roomTitle =
+      tab === 'C'
+        ? 'C · 천체 조작실'
+        : tab === 'B'
+        ? 'B · 지구환경실'
+        : tab === 'D'
+        ? 'D · 생명과학실'
+        : 'A · 물리·화학 통합실';
+    const balancedCount = verifyAllEquationsBalanced();
+
+    root.innerHTML = `
+      <div class="modal-backdrop" id="teacher-backdrop">
+        <div class="modal-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h2 style="margin:0">교사용 평가 및 확장 보기 (${roomTitle})</h2>
+            <button class="btn sm" id="close-teacher">닫기</button>
+          </div>
+          <div class="notice">
+            이 화면의 루브릭 기준·화학식·mmol 정보는 학생 화면으로 전달되지 않습니다. 최종 판정은 교사가 확정합니다.
+          </div>
+
+          <div class="card">
+            <h3>${review.taskId} [${review.taskCode}] · ${review.question}</h3>
+            <div><b>추천 단계:</b> ${review.recommendedLevel} (${review.recommendationReason})</div>
+            <div><b>3단계:</b> ${review.criteriaHigh}</div>
+            <div><b>2단계:</b> ${review.criteriaMid}</div>
+            <div><b>1단계(부분 수행 예):</b> ${review.criteriaLow}</div>
+          </div>
+
+          <div class="card">
+            <h3>수집된 학생 수행 증거 (관찰 ${review.observationCount}건 / 조작 ${review.actionCount}건)</h3>
+            ${
+              review.evidenceSummary.length === 0
+                ? '<div style="color:var(--muted)">제출된 관찰 기록 없음 (보류)</div>'
+                : review.evidenceSummary.map((s) => `<div class="obs-item">${s}</div>`).join('')
+            }
+            <div class="inspector-row">
+              <button class="btn sm primary" id="btn-export-log">수행 기록 JSON 다운로드</button>
+            </div>
+          </div>
+
+          <details class="card">
+            <summary style="cursor:pointer;font-weight:700">교사용 화학식 수지 목록 (${balancedCount}개 검증 완료 · C01만 정량 자동 반응)</summary>
+            ${CHEMICAL_RULES.map(
+              (r) => `<div class="obs-item"><b>${r.id} [${r.mode}]</b> ${r.descriptionKo}</div>`
+            ).join('')}
+          </details>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#close-teacher')?.addEventListener('click', () => {
+      this.teacherModalOpen = false;
+      this.renderTeacherModal(stateA, stateC, stateB, stateD);
+    });
+    root.querySelector('#btn-export-log')?.addEventListener('click', () => {
+      const json =
+        tab === 'C'
+          ? JSON.stringify({ schemaVersion: 'science-simulate-v2.0', anonymousSessionId: this.anonymousSessionId, roomC: stateC }, null, 2)
+          : tab === 'B'
+          ? JSON.stringify({ schemaVersion: 'science-simulate-v2.0', anonymousSessionId: this.anonymousSessionId, roomB: stateB }, null, 2)
+          : tab === 'D'
+          ? JSON.stringify({ schemaVersion: 'science-simulate-v2.0', anonymousSessionId: this.anonymousSessionId, roomD: stateD }, null, 2)
+          : exportProcessLogJson(stateA, this.anonymousSessionId);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `science-simulate-${review.taskId}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  private renderFailureModal(failure: MistakeRecord | null): void {
+    const root = this.root.querySelector('#failure-modal-root');
+    if (!root) return;
+    if (!failure) {
+      root.innerHTML = '';
+      return;
+    }
+    root.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-panel failure-panel" style="max-width:560px">
+          <h2 style="margin:0;color:#b71c1c">${failure.titleKo}</h2>
+          <div class="notice blocked">
+            <b>왜 실패했을까요?</b>
+            <div>${failure.whyFailedKo}</div>
+          </div>
+          <div class="card">
+            <h3>과학적 원인</h3>
+            <div>${failure.scientificReasonKo}</div>
+          </div>
+          <div class="card">
+            <h3>안전하게 다시 수행하는 방법</h3>
+            <div>${failure.howToFixKo}</div>
+          </div>
+          <small style="color:var(--muted)">이 실패 기록은 수행 과정 진단 로그에 저장되어 교사가 학습 피드백에 활용할 수 있습니다.</small>
+          <div class="inspector-row" style="justify-content:flex-end">
+            <button class="btn primary" id="btn-fail-undo">안전하게 되돌리기 (Undo)</button>
+            <button class="btn" id="btn-fail-dismiss">원인 확인 후 닫기</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelector('#btn-fail-undo')?.addEventListener('click', () => {
+      this.callbacks.onCommand({ action: 'dismiss_failure', source: 'ui' });
+      this.callbacks.onUndo();
+    });
+    root.querySelector('#btn-fail-dismiss')?.addEventListener('click', () => {
+      this.callbacks.onCommand({ action: 'dismiss_failure', source: 'ui' });
+    });
+  }
+}

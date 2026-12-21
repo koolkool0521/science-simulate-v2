@@ -1,0 +1,745 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { getContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
+import type { LabObject } from '../core/types.ts';
+
+const sharedGltfLoader = new GLTFLoader();
+
+export interface ApparatusVisual {
+  group: THREE.Group;
+  update: (obj: LabObject, elapsed_s: number, lowSpec: boolean) => void;
+  dispose: () => void;
+}
+
+function makeCanvasLabelTexture(
+  lines: string[],
+  bg = '#0f2730',
+  fg = '#7fffe2',
+  width = 256,
+  height = 128
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#2d5c68';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, width - 8, height - 8);
+  ctx.fillStyle = fg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  lines.forEach((line, idx) => {
+    ctx.font = idx === 0 ? 'bold 34px system-ui, sans-serif' : '22px system-ui, sans-serif';
+    const y = (height / (lines.length + 1)) * (idx + 1);
+    ctx.fillText(line, width / 2, y);
+  });
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeColorChartTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 512, 320);
+  ctx.strokeStyle = '#1f4e5f';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 500, 308);
+
+  ctx.fillStyle = '#102e38';
+  ctx.font = 'bold 26px system-ui, sans-serif';
+  ctx.fillText('자주색 양배추 지시약 기준 색표', 24, 42);
+
+  const bands = [
+    { label: '산성 (붉은 계열)', color: '#d94862', pattern: 'stripe', x: 24 },
+    { label: '중성 (보라색)', color: '#7b4ba6', pattern: 'dots', x: 184 },
+    { label: '염기성 (청록 계열)', color: '#1c9a8e', pattern: 'cross', x: 344 }
+  ];
+
+  for (const b of bands) {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x, 70, 144, 150);
+    // Colorblind-safe overlay pattern
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 3;
+    if (b.pattern === 'stripe') {
+      for (let i = -140; i < 160; i += 22) {
+        ctx.beginPath();
+        ctx.moveTo(b.x + Math.max(0, i), 70 + Math.max(0, -i));
+        ctx.lineTo(b.x + Math.min(144, i + 150), 70 + Math.min(150, 150 - Math.max(0, i + 150 - 144)));
+        ctx.stroke();
+      }
+    } else if (b.pattern === 'dots') {
+      for (let gx = 20; gx < 140; gx += 28) {
+        for (let gy = 20; gy < 145; gy += 28) {
+          ctx.beginPath();
+          ctx.arc(b.x + gx, 70 + gy, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else {
+      for (let gx = 20; gx < 140; gx += 26) {
+        ctx.beginPath();
+        ctx.moveTo(b.x + gx, 74);
+        ctx.lineTo(b.x + gx, 216);
+        ctx.stroke();
+      }
+      for (let gy = 20; gy < 145; gy += 26) {
+        ctx.beginPath();
+        ctx.moveTo(b.x + 4, 70 + gy);
+        ctx.lineTo(b.x + 140, 70 + gy);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#102e38';
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.fillText(b.label, b.x, 246);
+  }
+
+  ctx.fillStyle = '#476b73';
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillText('※ 실제 색은 용액의 농도와 시료 종류에 따라 달라질 수 있습니다.', 24, 290);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function getLiquidHex(obj: LabObject): number {
+  if (obj.meta.chemicalVisual === 'toxic_gas_hazard') return 0x9ccc38;
+  if (obj.meta.chemicalVisual === 'iodine_blue_black') return 0x1a235a;
+  if (obj.meta.chemicalVisual === 'limewater_milky') return 0xeef3f0;
+  if (obj.meta.chemicalVisual === 'copper_blue') return 0x1e88e5;
+
+  const ind = obj.meta.indicatorColor;
+  if (ind && ind.family !== 'none') {
+    return new THREE.Color(ind.hex).getHex();
+  }
+  const hasIndPure = obj.contents.some((c) => c.speciesId === 'RED_CABBAGE_IND' && c.mass_g > 0.1);
+  if (hasIndPure) return 0x7b4ba6;
+  const hasIodine = obj.contents.some((c) => c.speciesId === 'IODINE_SOL' && c.mass_g > 0.05);
+  if (hasIodine) return 0xb86f28;
+  const hasBleach = obj.contents.some((c) => c.speciesId === 'BLEACH_SIM' && c.mass_g > 0.1);
+  if (hasBleach) return 0xe8f5c8;
+  const hasVinegar = obj.contents.some((c) => c.speciesId === 'VINEGAR_SIM' && c.mass_g > 0.1);
+  if (hasVinegar) return 0xf2e8c9;
+  const hasSoap = obj.contents.some((c) => c.speciesId === 'SOAP_SIM' && c.mass_g > 0.1);
+  if (hasSoap) return 0xdff2f6;
+  return 0x7ccce5;
+}
+
+export function createApparatusVisual(obj: LabObject): ApparatusVisual {
+  const group = new THREE.Group();
+  group.name = obj.id;
+  group.userData.objectId = obj.id;
+  const disposables: Array<{ dispose: () => void }> = [];
+
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  // Selection highlight ring at base
+  const ringGeo = track(new THREE.RingGeometry(0.09, 0.115, 32));
+  const ringMat = track(
+    new THREE.MeshBasicMaterial({ color: 0x00a896, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+  );
+  const selectRing = new THREE.Mesh(ringGeo, ringMat);
+  selectRing.rotation.x = -Math.PI / 2;
+  selectRing.position.y = 0.004;
+  selectRing.name = 'selection-ring';
+  group.add(selectRing);
+
+  let updateFn: (o: LabObject, t: number, lowSpec: boolean) => void = () => {};
+
+  if (obj.type === 'beaker' || obj.type === 'cup' || obj.type === 'evaporating_dish') {
+    const isDish = obj.type === 'evaporating_dish';
+    const isCup = obj.type === 'cup';
+    const radius = isDish ? 0.095 : isCup ? 0.068 : 0.088;
+    const height = isDish ? 0.055 : isCup ? 0.13 : 0.19;
+
+    const glassMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: isDish ? 0xf7fafc : 0xeef8ff,
+        roughness: isDish ? 0.25 : 0.08,
+        metalness: 0.02,
+        transparent: !isDish,
+        opacity: isDish ? 1.0 : 0.34,
+        transmission: isDish ? 0 : 0.45,
+        side: THREE.DoubleSide
+      })
+    );
+
+    const wallGeo = track(new THREE.CylinderGeometry(radius, isDish ? radius * 0.65 : radius * 0.96, height, 28, 1, true));
+    const wall = new THREE.Mesh(wallGeo, glassMat);
+    wall.position.y = height / 2;
+    wall.castShadow = true;
+    group.add(wall);
+
+    const bottomGeo = track(new THREE.CylinderGeometry(isDish ? radius * 0.65 : radius * 0.96, isDish ? radius * 0.65 : radius * 0.96, 0.008, 28));
+    const bottom = new THREE.Mesh(bottomGeo, glassMat);
+    bottom.position.y = 0.004;
+    bottom.receiveShadow = true;
+    group.add(bottom);
+
+    const rimGeo = track(new THREE.TorusGeometry(radius, 0.0045, 10, 28));
+    const rim = new THREE.Mesh(rimGeo, glassMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = height;
+    group.add(rim);
+
+    // Liquid mesh
+    const liqGeo = track(new THREE.CylinderGeometry(radius * 0.9, radius * 0.88, 1, 24));
+    const liqMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x7ccce5,
+        transparent: true,
+        opacity: 0.78,
+        roughness: 0.18,
+        metalness: 0.05
+      })
+    );
+    const liquidMesh = new THREE.Mesh(liqGeo, liqMat);
+    liquidMesh.visible = false;
+    group.add(liquidMesh);
+
+    // Oil immiscible top layer
+    const oilGeo = track(new THREE.CylinderGeometry(radius * 0.9, radius * 0.9, 1, 24));
+    const oilMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xf4c842, transparent: true, opacity: 0.84, roughness: 0.15 })
+    );
+    const oilMesh = new THREE.Mesh(oilGeo, oilMat);
+    oilMesh.visible = false;
+    group.add(oilMesh);
+
+    // Solid sediment / salt crystals at bottom
+    const sedGeo = track(new THREE.CylinderGeometry(radius * 0.82, radius * 0.84, 0.018, 20));
+    const sedMat = track(new THREE.MeshStandardMaterial({ color: 0xd6b078, roughness: 0.92 }));
+    const sedimentMesh = new THREE.Mesh(sedGeo, sedMat);
+    sedimentMesh.position.y = 0.015;
+    sedimentMesh.visible = false;
+    group.add(sedimentMesh);
+
+    // Marble chip mesh (6-1-02)
+    const marbleGeo = track(new THREE.DodecahedronGeometry(0.016, 0));
+    const marbleMat = track(new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.6 }));
+    const marbleMesh = new THREE.Mesh(marbleGeo, marbleMat);
+    marbleMesh.position.set(0.015, 0.022, 0);
+    marbleMesh.visible = false;
+    group.add(marbleMesh);
+
+    // Rising gas bubbles (for C01 CO2 or marble bubbling)
+    const bubbleGroup = new THREE.Group();
+    const bubbleGeo = track(new THREE.SphereGeometry(0.0055, 8, 8));
+    const bubbleMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, roughness: 0.1 }));
+    const bubbles: THREE.Mesh[] = [];
+    for (let i = 0; i < 14; i++) {
+      const bm = new THREE.Mesh(bubbleGeo, bubbleMat);
+      bm.visible = false;
+      bubbleGroup.add(bm);
+      bubbles.push(bm);
+    }
+    group.add(bubbleGroup);
+
+    // Rising hazard gas / steam plume particles above vessel mouth
+    const plumeGroup = new THREE.Group();
+    const plumeGeo = track(new THREE.SphereGeometry(0.022, 10, 8));
+    const plumeMat = track(new THREE.MeshStandardMaterial({ color: 0xb2ff59, transparent: true, opacity: 0.58, roughness: 0.9 }));
+    const plumes: THREE.Mesh[] = [];
+    for (let i = 0; i < 8; i++) {
+      const pm = new THREE.Mesh(plumeGeo, plumeMat);
+      pm.visible = false;
+      plumeGroup.add(pm);
+      plumes.push(pm);
+    }
+    group.add(plumeGroup);
+
+    // Optional rubber stopper lid when vessel is sealed (for sealed-overheat safety demo!)
+    const lidGeo = track(new THREE.CylinderGeometry(radius * 0.98, radius * 0.88, 0.026, 22));
+    const lidMat = track(new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.7 }));
+    const lidMesh = new THREE.Mesh(lidGeo, lidMat);
+    lidMesh.position.y = height + 0.008;
+    lidMesh.visible = false;
+    group.add(lidMesh);
+
+    // Optional label badge on cup (e.g., 시료 A, 시료 B)
+    let badgeMesh: THREE.Mesh | null = null;
+    let lastCode = '';
+    const badgeGeo = track(new THREE.PlaneGeometry(0.09, 0.045));
+    const badgeMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }));
+    if (isCup) {
+      badgeMesh = new THREE.Mesh(badgeGeo, badgeMat);
+      badgeMesh.position.set(0, height * 0.56, radius + 0.004);
+      group.add(badgeMesh);
+    }
+
+    updateFn = (o, t, lowSpec) => {
+      const waterAndAq = o.contents
+        .filter((c) => c.phase === 'liquid' || c.phase === 'aqueous')
+        .reduce((s, c) => s + c.mass_g, 0);
+      const oilMass = o.contents.filter((c) => c.phase === 'immiscible').reduce((s, c) => s + c.mass_g, 0);
+      const sandMass = o.contents.filter((c) => c.speciesId === 'SiO2' && c.phase === 'solid').reduce((s, c) => s + c.mass_g, 0);
+      const saltSolidMass = o.contents
+        .filter((c) => (c.speciesId === 'NaCl' || c.speciesId === 'C12H22O11') && c.phase === 'solid')
+        .reduce((s, c) => s + c.mass_g, 0);
+
+      const cap = Math.max(o.capacity_mL, 50);
+      const liqFrac = Math.min(0.88, waterAndAq / cap);
+      const liqH = liqFrac * height;
+      if (waterAndAq > 0.2) {
+        liquidMesh.visible = true;
+        liquidMesh.scale.set(1, Math.max(0.008, liqH), 1);
+        liquidMesh.position.y = 0.009 + Math.max(0.008, liqH) / 2;
+        liqMat.color.setHex(getLiquidHex(o));
+        liqMat.opacity = o.meta.chemicalVisual === 'limewater_milky' ? 0.93 : 0.78;
+      } else {
+        liquidMesh.visible = false;
+      }
+
+      lidMesh.visible = Boolean(o.meta.isSealed);
+
+      const isToxic = o.meta.chemicalVisual === 'toxic_gas_hazard';
+      const isSteam = o.meta.chemicalVisual === 'steam_boil';
+      const showPlume = isToxic || isSteam;
+      if (isToxic) plumeMat.color.setHex(0xb2ff59);
+      else if (isSteam) plumeMat.color.setHex(0xf1f8fb);
+      plumes.forEach((p, idx) => {
+        if (showPlume && (!lowSpec || idx < 4)) {
+          p.visible = true;
+          const phase = (t * 0.95 + idx * 0.14) % 1;
+          const spread = 0.015 + phase * 0.055;
+          p.position.set(
+            Math.cos(idx * 2.1 + t * 1.5) * spread,
+            height + 0.02 + phase * 0.28,
+            Math.sin(idx * 2.1 + t * 1.5) * spread
+          );
+          p.scale.setScalar(0.6 + phase * 1.4);
+        } else {
+          p.visible = false;
+        }
+      });
+
+      if (oilMass > 0.2) {
+        const oilH = Math.min(0.28, oilMass / cap) * height;
+        oilMesh.visible = true;
+        oilMesh.scale.set(1, Math.max(0.008, oilH), 1);
+        oilMesh.position.y = 0.009 + liqH + Math.max(0.008, oilH) / 2;
+      } else {
+        oilMesh.visible = false;
+      }
+
+      if (sandMass > 0.1 || saltSolidMass > 0.1) {
+        sedimentMesh.visible = true;
+        sedMat.color.setHex(sandMass > saltSolidMass ? 0xd2a86e : 0xf6f8fa);
+        const thickness = Math.min(1.8, 0.5 + (sandMass + saltSolidMass) * 0.05);
+        sedimentMesh.scale.set(1, thickness, 1);
+        sedimentMesh.position.y = 0.009 + (0.018 * thickness) / 2;
+      } else {
+        sedimentMesh.visible = false;
+      }
+
+      marbleMesh.visible = Boolean(o.meta.hasMarbleChip);
+
+      const activeBubble =
+        (o.meta.bubblingIntensity ?? 0) > 0.05 ||
+        (o.meta.lastReactionStatus?.includes('CO₂') && waterAndAq > 1);
+      const maxBubbles = lowSpec ? 5 : bubbles.length;
+      bubbles.forEach((b, idx) => {
+        if (activeBubble && idx < maxBubbles) {
+          b.visible = true;
+          const phase = (t * 1.4 + idx * 0.23) % 1;
+          const ang = idx * 1.7 + t;
+          const r = radius * 0.45 * ((idx % 3) * 0.33 + 0.25);
+          b.position.set(Math.cos(ang) * r, 0.018 + phase * Math.max(0.05, liqH), Math.sin(ang) * r);
+        } else {
+          b.visible = false;
+        }
+      });
+
+      if (badgeMesh && o.meta.displayCode && o.meta.displayCode !== lastCode) {
+        lastCode = o.meta.displayCode;
+        const oldMap = badgeMat.map;
+        badgeMat.map = track(makeCanvasLabelTexture([lastCode], '#ffffff', '#102e38', 180, 90));
+        badgeMat.needsUpdate = true;
+        oldMap?.dispose();
+      }
+    };
+  } else if (obj.type === 'cart') {
+    const fallbackGroup = new THREE.Group();
+    const bodyGeo = track(new THREE.BoxGeometry(0.32, 0.055, 0.22));
+    const bodyMat = track(new THREE.MeshStandardMaterial({ color: 0xe39652, roughness: 0.35, metalness: 0.25 }));
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.position.y = 0.065;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    fallbackGroup.add(body);
+
+    const deckGeo = track(new THREE.CylinderGeometry(0.095, 0.095, 0.008, 24));
+    const deckMat = track(new THREE.MeshStandardMaterial({ color: 0x344955, roughness: 0.6, metalness: 0.4 }));
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    deck.position.y = 0.096;
+    fallbackGroup.add(deck);
+
+    const wheelGeo = track(new THREE.CylinderGeometry(0.032, 0.032, 0.022, 18));
+    const wheelMat = track(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.7, metalness: 0.3 }));
+    const wheelOffsets: Array<[number, number]> = [
+      [-0.11, 0.115],
+      [0.11, 0.115],
+      [-0.11, -0.115],
+      [0.11, -0.115]
+    ];
+    const wheels: THREE.Mesh[] = [];
+    for (const [wx, wz] of wheelOffsets) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(wx, 0.032, wz);
+      w.castShadow = true;
+      fallbackGroup.add(w);
+      wheels.push(w);
+    }
+    group.add(fallbackGroup);
+
+    // Upgrade seamlessly with Sculta watertight 3D dynamics-cart.glb!
+    sharedGltfLoader.load(
+      '/models/dynamics-cart.glb',
+      (gltf) => {
+        const m = gltf.scene;
+        m.rotation.x = -Math.PI / 2;
+        m.traverse((ch) => {
+          if ((ch as THREE.Mesh).isMesh) {
+            ch.castShadow = true;
+            ch.receiveShadow = true;
+          }
+        });
+        fallbackGroup.visible = false;
+        group.add(m);
+      },
+      undefined,
+      () => {}
+    );
+
+    updateFn = (o) => {
+      const dist = o.meta.position_m ?? 0;
+      wheels.forEach((w) => {
+        w.rotation.y = -dist / 0.032;
+      });
+    };
+  } else if (obj.type === 'scale') {
+    const fallbackBody = new THREE.Group();
+    const baseGeo = track(new THREE.BoxGeometry(0.26, 0.055, 0.24));
+    const baseMat = track(new THREE.MeshStandardMaterial({ color: 0xf4f7f8, roughness: 0.4, metalness: 0.1 }));
+    const base = new THREE.Mesh(baseGeo, baseMat);
+    base.position.y = 0.028;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    fallbackBody.add(base);
+
+    const panGeo = track(new THREE.CylinderGeometry(0.095, 0.095, 0.01, 28));
+    const panMat = track(new THREE.MeshStandardMaterial({ color: 0xcfd8dc, roughness: 0.25, metalness: 0.8 }));
+    const pan = new THREE.Mesh(panGeo, panMat);
+    pan.position.set(0, 0.062, -0.02);
+    pan.receiveShadow = true;
+    fallbackBody.add(pan);
+    group.add(fallbackBody);
+
+    sharedGltfLoader.load(
+      '/models/digital-scale.glb',
+      (gltf) => {
+        const m = gltf.scene;
+        m.rotation.x = -Math.PI / 2;
+        fallbackBody.visible = false;
+        group.add(m);
+      },
+      undefined,
+      () => {}
+    );
+
+    const lcdGeo = track(new THREE.PlaneGeometry(0.16, 0.045));
+    const lcdMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const lcd = new THREE.Mesh(lcdGeo, lcdMat);
+    lcd.position.set(0, 0.068, 0.094);
+    lcd.rotation.x = -Math.PI / 3.2;
+    group.add(lcd);
+
+    let lastText = '';
+    updateFn = (o) => {
+      const val = (o.meta.lastReading_g ?? 0).toFixed(2) + ' g';
+      if (val !== lastText) {
+        lastText = val;
+        const old = lcdMat.map;
+        lcdMat.map = track(makeCanvasLabelTexture([val], '#0b252a', '#64ffda', 256, 96));
+        lcdMat.needsUpdate = true;
+        old?.dispose();
+      }
+    };
+  } else if (obj.type === 'thermometer') {
+    const stemGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.24, 12));
+    const stemMat = track(new THREE.MeshStandardMaterial({ color: 0xb0bec5, metalness: 0.8, roughness: 0.2 }));
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.position.y = 0.12;
+    group.add(stem);
+
+    const headGeo = track(new THREE.BoxGeometry(0.095, 0.055, 0.024));
+    const headMat = track(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.4 }));
+    const head = new THREE.Mesh(headGeo, headMat);
+    head.position.y = 0.25;
+    group.add(head);
+
+    const screenGeo = track(new THREE.PlaneGeometry(0.085, 0.042));
+    const screenMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const screen = new THREE.Mesh(screenGeo, screenMat);
+    screen.position.set(0, 0.25, 0.013);
+    group.add(screen);
+
+    let lastTemp = '';
+    updateFn = (o) => {
+      const c = kelvinToCelsius(o.temp_K).toFixed(1) + ' ℃';
+      if (c !== lastTemp) {
+        lastTemp = c;
+        const old = screenMat.map;
+        screenMat.map = track(makeCanvasLabelTexture([c], '#112229', '#ffd54f', 192, 96));
+        screenMat.needsUpdate = true;
+        old?.dispose();
+      }
+    };
+  } else if (obj.type === 'gas_collector') {
+    const standGeo = track(new THREE.BoxGeometry(0.16, 0.02, 0.16));
+    const standMat = track(new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.5, metalness: 0.5 }));
+    const stand = new THREE.Mesh(standGeo, standMat);
+    stand.position.y = 0.01;
+    group.add(stand);
+
+    const tubeGeo = track(new THREE.CylinderGeometry(0.042, 0.042, 0.28, 22, 1, true));
+    const tubeMat = track(
+      new THREE.MeshPhysicalMaterial({ color: 0xe3f4fc, transparent: true, opacity: 0.35, roughness: 0.08, side: THREE.DoubleSide })
+    );
+    const tube = new THREE.Mesh(tubeGeo, tubeMat);
+    tube.position.y = 0.16;
+    group.add(tube);
+
+    // Piston / Gas indicator inside collector
+    const gasGeo = track(new THREE.CylinderGeometry(0.036, 0.036, 1, 20));
+    const gasMat = track(new THREE.MeshStandardMaterial({ color: 0x4dd0e1, transparent: true, opacity: 0.55, roughness: 0.2 }));
+    const gasFill = new THREE.Mesh(gasGeo, gasMat);
+    gasFill.visible = false;
+    group.add(gasFill);
+
+    const badgeGeo = track(new THREE.PlaneGeometry(0.15, 0.05));
+    const badgeMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const badge = new THREE.Mesh(badgeGeo, badgeMat);
+    badge.position.set(0, 0.33, 0);
+    group.add(badge);
+
+    let lastVol = '';
+    updateFn = (o) => {
+      const vol = o.meta.collectedGasVolume_mL ?? 0;
+      const h = Math.min(0.26, (vol / 200) * 0.26);
+      if (vol > 0.05) {
+        gasFill.visible = true;
+        gasFill.scale.set(1, Math.max(0.01, h), 1);
+        gasFill.position.y = 0.02 + Math.max(0.01, h) / 2;
+      } else {
+        gasFill.visible = false;
+      }
+      const label = `CO₂ ${vol.toFixed(1)} mL`;
+      if (label !== lastVol) {
+        lastVol = label;
+        const old = badgeMat.map;
+        badgeMat.map = track(makeCanvasLabelTexture([label], '#102e38', '#80deea', 240, 80));
+        badgeMat.needsUpdate = true;
+        old?.dispose();
+      }
+    };
+  } else if (obj.type === 'funnel') {
+    const baseGeo = track(new THREE.BoxGeometry(0.16, 0.016, 0.16));
+    const metalMat = track(new THREE.MeshStandardMaterial({ color: 0x546e7a, metalness: 0.7, roughness: 0.35 }));
+    const base = new THREE.Mesh(baseGeo, metalMat);
+    base.position.y = 0.008;
+    group.add(base);
+
+    const poleGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.36, 12));
+    const pole = new THREE.Mesh(poleGeo, metalMat);
+    pole.position.set(-0.06, 0.18, 0);
+    group.add(pole);
+
+    const coneGeo = track(new THREE.ConeGeometry(0.068, 0.11, 24, 1, true));
+    const coneMat = track(
+      new THREE.MeshPhysicalMaterial({ color: 0xf0f8ff, transparent: true, opacity: 0.42, side: THREE.DoubleSide })
+    );
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.rotation.x = Math.PI;
+    cone.position.set(0.01, 0.24, 0);
+    group.add(cone);
+
+    const paperGeo = track(new THREE.ConeGeometry(0.06, 0.095, 24, 1, true));
+    const paperMat = track(new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.9, side: THREE.DoubleSide }));
+    const paper = new THREE.Mesh(paperGeo, paperMat);
+    paper.rotation.x = Math.PI;
+    paper.position.set(0.01, 0.245, 0);
+    group.add(paper);
+
+    const residueGeo = track(new THREE.SphereGeometry(0.028, 12, 8));
+    const residueMat = track(new THREE.MeshStandardMaterial({ color: 0xd4a96a, roughness: 0.95 }));
+    const residue = new THREE.Mesh(residueGeo, residueMat);
+    residue.scale.set(1, 0.55, 1);
+    residue.position.set(0.01, 0.23, 0);
+    residue.visible = false;
+    group.add(residue);
+
+    updateFn = (o) => {
+      residue.visible = getContentsMass_g(o) > 0.1;
+    };
+  } else if (obj.type === 'hotplate') {
+    const bodyGeo = track(new THREE.BoxGeometry(0.24, 0.055, 0.24));
+    const bodyMat = track(new THREE.MeshStandardMaterial({ color: 0xeceff1, roughness: 0.35, metalness: 0.2 }));
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.position.y = 0.028;
+    body.castShadow = true;
+    group.add(body);
+
+    sharedGltfLoader.load(
+      '/models/hotplate-unit.glb',
+      (gltf) => {
+        const m = gltf.scene;
+        m.rotation.x = -Math.PI / 2;
+        body.visible = false;
+        group.add(m);
+      },
+      undefined,
+      () => {}
+    );
+
+    const plateGeo = track(new THREE.CylinderGeometry(0.095, 0.095, 0.01, 28));
+    const plateMat = track(
+      new THREE.MeshStandardMaterial({ color: 0x37474f, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.45 })
+    );
+    const plate = new THREE.Mesh(plateGeo, plateMat);
+    plate.position.set(0, 0.064, -0.015);
+    group.add(plate);
+
+    updateFn = (o) => {
+      const p = o.meta.power_W ?? 0;
+      if (p > 0) {
+        plateMat.emissive.setHex(0xff5722);
+        plateMat.emissiveIntensity = Math.min(1.2, 0.25 + p / 250);
+      } else {
+        plateMat.emissive.setHex(0x000000);
+        plateMat.emissiveIntensity = 0;
+      }
+    };
+  } else if (obj.type === 'reagent_bottle') {
+    const bGeo = track(new THREE.CylinderGeometry(0.055, 0.055, 0.16, 22));
+    const col =
+      obj.meta.sampleRole === 'indicator_cabbage'
+        ? 0x6a3c9a
+        : obj.meta.sampleRole === 'vinegar_sim'
+        ? 0xd6a94b
+        : 0x4aa3b8;
+    const bMat = track(new THREE.MeshPhysicalMaterial({ color: col, transparent: true, opacity: 0.72, roughness: 0.12 }));
+    const body = new THREE.Mesh(bGeo, bMat);
+    body.position.y = 0.08;
+    body.castShadow = true;
+    group.add(body);
+
+    const capGeo = track(new THREE.CylinderGeometry(0.026, 0.028, 0.036, 16));
+    const capMat = track(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.5 }));
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.position.y = 0.178;
+    group.add(cap);
+  } else if (obj.type === 'dropper') {
+    const tubeGeo = track(new THREE.CylinderGeometry(0.008, 0.004, 0.13, 12));
+    const tubeMat = track(new THREE.MeshPhysicalMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.55 }));
+    const tube = new THREE.Mesh(tubeGeo, tubeMat);
+    tube.position.y = 0.065;
+    group.add(tube);
+
+    const bulbGeo = track(new THREE.SphereGeometry(0.017, 14, 14));
+    const bulbMat = track(new THREE.MeshStandardMaterial({ color: 0xd84315, roughness: 0.65 }));
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+    bulb.scale.set(1, 1.4, 1);
+    bulb.position.y = 0.145;
+    group.add(bulb);
+
+    const tipGeo = track(new THREE.CylinderGeometry(0.0055, 0.003, 0.05, 10));
+    const tipMat = track(new THREE.MeshStandardMaterial({ color: 0x7b4ba6 }));
+    const tip = new THREE.Mesh(tipGeo, tipMat);
+    tip.position.y = 0.035;
+    group.add(tip);
+
+    updateFn = (o) => {
+      tip.visible = getContentsMass_g(o) > 0.05;
+      tipMat.color.setHex(getLiquidHex(o));
+      bulbMat.color.setHex(o.meta.contaminationWarning ? 0xff1744 : 0xd84315);
+    };
+  } else if (obj.type === 'color_chart') {
+    const boardGeo = track(new THREE.BoxGeometry(0.32, 0.2, 0.012));
+    const chartTex = track(makeColorChartTexture());
+    const frontMat = track(new THREE.MeshBasicMaterial({ map: chartTex }));
+    const sideMat = track(new THREE.MeshStandardMaterial({ color: 0xdbe6ea, roughness: 0.6 }));
+    const board = new THREE.Mesh(boardGeo, [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat]);
+    board.position.y = 0.11;
+    board.rotation.x = -0.18;
+    board.castShadow = true;
+    group.add(board);
+  } else if (obj.type === 'bulb') {
+    const baseGeo = track(new THREE.CylinderGeometry(0.04, 0.045, 0.03, 18));
+    const baseMat = track(new THREE.MeshStandardMaterial({ color: 0x37474f, metalness: 0.6, roughness: 0.4 }));
+    const base = new THREE.Mesh(baseGeo, baseMat);
+    base.position.y = 0.015;
+    group.add(base);
+
+    const glassGeo = track(new THREE.SphereGeometry(0.042, 18, 18));
+    const glassMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xfff9c4, emissive: 0xffd54f, emissiveIntensity: 0, transparent: true, opacity: 0.8 })
+    );
+    const bulb = new THREE.Mesh(glassGeo, glassMat);
+    bulb.position.y = 0.068;
+    group.add(bulb);
+
+    updateFn = (o) => {
+      glassMat.emissiveIntensity = (o.meta.brightness ?? 0) * 2.2;
+    };
+  } else {
+    // Generic high-craft laboratory apparatus block for battery, switch, syringe, magnet, compass, etc.
+    const colorMap: Partial<Record<LabObject['type'], number>> = {
+      battery: 0x2e7d32,
+      switch: 0x1565c0,
+      syringe: 0x80cbc4,
+      magnet: 0xc62828,
+      compass: 0xf9a825,
+      optical_bench: 0x455a64,
+      string_board: 0x8d6e63,
+      floater: 0xff7043,
+      marble_dish: 0xd7ccc8
+    };
+    const boxGeo = track(new THREE.BoxGeometry(0.14, 0.07, 0.12));
+    const boxMat = track(new THREE.MeshStandardMaterial({ color: colorMap[obj.type] ?? 0x546e7a, roughness: 0.4, metalness: 0.25 }));
+    const mesh = new THREE.Mesh(boxGeo, boxMat);
+    mesh.position.y = 0.035;
+    mesh.castShadow = true;
+    group.add(mesh);
+
+    const tagGeo = track(new THREE.PlaneGeometry(0.13, 0.045));
+    const tagTex = track(makeCanvasLabelTexture([obj.label.slice(0, 8)], '#ffffff', '#102e38', 180, 72));
+    const tagMat = track(new THREE.MeshBasicMaterial({ map: tagTex }));
+    const tag = new THREE.Mesh(tagGeo, tagMat);
+    tag.position.set(0, 0.072, 0);
+    tag.rotation.x = -Math.PI / 2;
+    group.add(tag);
+  }
+
+  return {
+    group,
+    update: updateFn,
+    dispose: () => {
+      disposables.forEach((d) => d.dispose());
+    }
+  };
+}

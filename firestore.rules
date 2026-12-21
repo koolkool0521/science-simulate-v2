@@ -1,0 +1,363 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Science Simulate v2
+// ===============================================================
+//
+// Collection: classes
+// Document ID: {classCode} (3..16 chars, e.g., "SC-7K2M", "DEMO61")
+// Fields (all required, strict schema via hasOnly + hasAll):
+//   - classCode: string (3..16 chars, must equal document ID, immutable)
+//   - className: string (1..80 chars)
+//   - teacherUid: string (1..128 chars, must equal request.auth.uid on create, immutable)
+//   - teacherId: string (1..80 chars)
+//   - teacherName: string (1..80 chars)
+//   - taskId: string (1..20 chars)
+//   - roomId: string (enum: 'A' | 'B' | 'C' | 'D')
+//   - mode: string (enum: 'free' | 'practice' | 'assessment')
+//   - createdAtIso: string (1..40 chars, immutable)
+//
+// Subcollection: classes/{classCode}/students
+// Document ID: {studentUid} (Firebase Auth UID for real students, or 'demo_*' for teacher-seeded demo students)
+// Fields (all required, strict schema via hasOnly + hasAll):
+//   - studentUid: string (1..128 chars, must equal document ID, immutable)
+//   - studentKey: string (1..120 chars, immutable)
+//   - classCode: string (3..16 chars, must equal parent classCode, immutable)
+//   - studentNumber: int (1..99, immutable)
+//   - studentName: string (1..40 chars, immutable)
+//   - joinedAtIso: string (1..40 chars, immutable)
+//   - lastActiveIso: string (1..40 chars, student progress field)
+//   - activeTaskId: string (1..20 chars, student progress field)
+//   - recommendedLevel: string (enum: '3단계' | '2단계' | '1단계' | '보류(미제출)', student progress field)
+//   - teacherConfirmedLevel: null | string (enum: '3단계' | '2단계' | '1단계' | '보류(미제출)', teacher-only field)
+//   - strengthsKo: list<string> (size <= 20, student progress field)
+//   - improvementsKo: list<string> (size <= 20, student progress field)
+//   - teacherFeedbackKo: string (0..2000 chars, teacher-only field)
+//   - teacherFeedbackAtIso: null | string (0..40 chars, teacher-only field)
+//   - observations: list<map> (size <= 60, student progress field)
+//   - mistakes: list<map> (size <= 60, student progress field)
+//   - actionLog: list<map> (size <= 100, student progress field)
+//
+// Access Control Model:
+//   - Teachers authenticate via a non-anonymous Firebase Auth provider
+//     (request.auth.token.firebase.sign_in_provider != 'anonymous').
+//   - Students authenticate via Firebase Auth (typically Anonymous Auth)
+//     and are isolated to their own student document under classes/{classCode}/students/{request.auth.uid}.
+//   - Students can look up a single class by exact classCode (get) but can NEVER list classes or other students.
+//   - Default deny-all fallback rejects all other paths.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request has a valid Firebase Auth identity
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the user is authenticated with a non-anonymous provider (teacher account)
+    function isNonAnonymousUser() {
+      return isAuthenticated() &&
+        'firebase' in request.auth.token &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider is string &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    // Check if the authenticated user owns the target document ID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated non-anonymous user owns the specified class
+    function isClassTeacher(classCode) {
+      return isNonAnonymousUser() &&
+        exists(/databases/$(database)/documents/classes/$(classCode)) &&
+        get(/databases/$(database)/documents/classes/$(classCode)).data.teacherUid == request.auth.uid;
+    }
+
+    // Validate that immutable fields have not been modified during an update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string within inclusive length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate a nullable string with a maximum length bound
+    function isValidNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    // Validate a bounded list of strings (checks boundary item types and lengths within CEL limits)
+    function isValidStringList(items, maxSize, maxItemLen) {
+      return items is list &&
+        items.size() <= maxSize &&
+        (items.size() == 0 || (
+          items[0] is string && items[0].size() <= maxItemLen &&
+          items[items.size() - 1] is string && items[items.size() - 1].size() <= maxItemLen
+        ));
+    }
+
+    // Validate a bounded list of maps (checks boundary item types within CEL limits)
+    function isValidMapList(items, maxSize) {
+      return items is list &&
+        items.size() <= maxSize &&
+        (items.size() == 0 || (
+          items[0] is map &&
+          items[items.size() - 1] is map
+        ));
+    }
+
+    // Validate allowed room identifiers
+    function isValidRoomId(val) {
+      return val is string && val in ['A', 'B', 'C', 'D'];
+    }
+
+    // Validate allowed lab modes
+    function isValidLabMode(val) {
+      return val is string && val in ['free', 'practice', 'assessment'];
+    }
+
+    // Validate allowed Korean rubric levels
+    function isValidRubricLevel(val) {
+      return val is string && val in ['3단계', '2단계', '1단계', '보류(미제출)'];
+    }
+
+    // Validate nullable rubric level (used for teacherConfirmedLevel)
+    function isValidNullableRubricLevel(val) {
+      return val == null || isValidRubricLevel(val);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidClass(data, classCode) {
+      let allowedFields = [
+        'classCode',
+        'className',
+        'teacherUid',
+        'teacherId',
+        'teacherName',
+        'taskId',
+        'roomId',
+        'mode',
+        'createdAtIso'
+      ];
+      return data.keys().hasOnly(allowedFields) &&
+        data.keys().hasAll(allowedFields) &&
+        isValidString(data.classCode, 3, 16) &&
+        data.classCode == classCode &&
+        isValidString(data.className, 1, 80) &&
+        isValidString(data.teacherUid, 1, 128) &&
+        isValidString(data.teacherId, 1, 80) &&
+        isValidString(data.teacherName, 1, 80) &&
+        isValidString(data.taskId, 1, 20) &&
+        isValidRoomId(data.roomId) &&
+        isValidLabMode(data.mode) &&
+        isValidString(data.createdAtIso, 1, 40);
+    }
+
+    function isValidStudent(data, classCode, studentUid) {
+      let allowedFields = [
+        'studentUid',
+        'studentKey',
+        'classCode',
+        'studentNumber',
+        'studentName',
+        'joinedAtIso',
+        'lastActiveIso',
+        'activeTaskId',
+        'recommendedLevel',
+        'teacherConfirmedLevel',
+        'strengthsKo',
+        'improvementsKo',
+        'teacherFeedbackKo',
+        'teacherFeedbackAtIso',
+        'observations',
+        'mistakes',
+        'actionLog'
+      ];
+      return data.keys().hasOnly(allowedFields) &&
+        data.keys().hasAll(allowedFields) &&
+        isValidString(data.studentUid, 1, 128) &&
+        data.studentUid == studentUid &&
+        isValidString(data.studentKey, 1, 120) &&
+        isValidString(data.classCode, 3, 16) &&
+        data.classCode == classCode &&
+        data.studentNumber is int &&
+        data.studentNumber >= 1 &&
+        data.studentNumber <= 99 &&
+        isValidString(data.studentName, 1, 40) &&
+        isValidString(data.joinedAtIso, 1, 40) &&
+        isValidString(data.lastActiveIso, 1, 40) &&
+        isValidString(data.activeTaskId, 1, 20) &&
+        isValidRubricLevel(data.recommendedLevel) &&
+        isValidNullableRubricLevel(data.teacherConfirmedLevel) &&
+        isValidStringList(data.strengthsKo, 20, 500) &&
+        isValidStringList(data.improvementsKo, 20, 500) &&
+        data.teacherFeedbackKo is string &&
+        data.teacherFeedbackKo.size() <= 2000 &&
+        isValidNullableString(data.teacherFeedbackAtIso, 40) &&
+        isValidMapList(data.observations, 60) &&
+        isValidMapList(data.mistakes, 60) &&
+        isValidMapList(data.actionLog, 100);
+    }
+
+    // Verify a student's initial teacher-only fields are blank/null on self-create
+    function hasEmptyTeacherFields(data) {
+      return data.teacherConfirmedLevel == null &&
+        data.teacherFeedbackKo == '' &&
+        data.teacherFeedbackAtIso == null;
+    }
+
+    // Verify student update touches ONLY progress fields and leaves identity & teacher fields intact
+    function isValidStudentProgressUpdate() {
+      let progressFields = [
+        'lastActiveIso',
+        'activeTaskId',
+        'recommendedLevel',
+        'strengthsKo',
+        'improvementsKo',
+        'observations',
+        'mistakes',
+        'actionLog'
+      ];
+      let protectedFields = [
+        'studentUid',
+        'studentKey',
+        'classCode',
+        'studentNumber',
+        'studentName',
+        'joinedAtIso',
+        'teacherConfirmedLevel',
+        'teacherFeedbackKo',
+        'teacherFeedbackAtIso'
+      ];
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(progressFields) &&
+        areImmutableFieldsUnchanged(protectedFields);
+    }
+
+    // Verify teacher update touches ONLY grading/feedback fields (or demo progress fields for demo_* records)
+    function isValidTeacherStudentUpdate(studentUid) {
+      let immutableIdentityFields = [
+        'studentUid',
+        'studentKey',
+        'classCode',
+        'studentNumber',
+        'studentName',
+        'joinedAtIso'
+      ];
+      let teacherFeedbackFields = [
+        'teacherConfirmedLevel',
+        'teacherFeedbackKo',
+        'teacherFeedbackAtIso'
+      ];
+      let demoAllowedFields = [
+        'teacherConfirmedLevel',
+        'teacherFeedbackKo',
+        'teacherFeedbackAtIso',
+        'lastActiveIso',
+        'activeTaskId',
+        'recommendedLevel',
+        'strengthsKo',
+        'improvementsKo',
+        'observations',
+        'mistakes',
+        'actionLog'
+      ];
+      return areImmutableFieldsUnchanged(immutableIdentityFields) && (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(teacherFeedbackFields) ||
+        (
+          studentUid.matches('^demo_.*') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(demoAllowedFields)
+        )
+      );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /classes/{classCode} {
+      // Any authenticated user (including anonymous students) may look up a single class by exact classCode
+      allow get: if isAuthenticated();
+
+      // Only non-anonymous teachers may list their own classes (must query where('teacherUid', '==', uid))
+      allow list: if isNonAnonymousUser() &&
+        resource.data.teacherUid == request.auth.uid;
+
+      // Only non-anonymous teachers may create classes assigned to their own UID
+      allow create: if isNonAnonymousUser() &&
+        request.resource.data.teacherUid == request.auth.uid &&
+        isValidClass(request.resource.data, classCode);
+
+      // Only the owning non-anonymous teacher may update their class; identity & creation fields are immutable
+      allow update: if isNonAnonymousUser() &&
+        resource.data.teacherUid == request.auth.uid &&
+        request.resource.data.teacherUid == resource.data.teacherUid &&
+        areImmutableFieldsUnchanged(['classCode', 'teacherUid', 'createdAtIso']) &&
+        isValidClass(request.resource.data, classCode);
+
+      // Only the owning non-anonymous teacher may delete their class
+      allow delete: if isNonAnonymousUser() &&
+        resource.data.teacherUid == request.auth.uid;
+
+      // -------------------------------------------------------------
+      // Subcollection: classes/{classCode}/students/{studentUid}
+      // -------------------------------------------------------------
+      match /students/{studentUid} {
+        // Owning student or owning class teacher may read a specific student document
+        allow get: if isOwner(studentUid) || isClassTeacher(classCode);
+
+        // ONLY the owning class teacher may list students in a class (students can never enumerate peers)
+        allow list: if isClassTeacher(classCode);
+
+        // Owning student may self-register into an existing class with blank teacher fields,
+        // or the owning class teacher may create records (e.g., seeding demo students)
+        allow create: if isValidStudent(request.resource.data, classCode, studentUid) && (
+          (
+            isOwner(studentUid) &&
+            exists(/databases/$(database)/documents/classes/$(classCode)) &&
+            hasEmptyTeacherFields(request.resource.data)
+          ) ||
+          isClassTeacher(classCode)
+        );
+
+        // Owning student may update ONLY progress fields on an existing class;
+        // Owning class teacher may update feedback/grade fields (and demo progress fields for demo_* records)
+        allow update: if isValidStudent(request.resource.data, classCode, studentUid) && (
+          (
+            isOwner(studentUid) &&
+            exists(/databases/$(database)/documents/classes/$(classCode)) &&
+            isValidStudentProgressUpdate()
+          ) ||
+          (
+            isClassTeacher(classCode) &&
+            isValidTeacherStudentUpdate(studentUid)
+          )
+        );
+
+        // Only the owning class teacher may delete student records
+        allow delete: if isClassTeacher(classCode);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny-All Fallback
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

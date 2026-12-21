@@ -1,0 +1,462 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { LabObject, Pose, RoomState } from '../core/types.ts';
+import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
+
+export interface SceneInteractionCallbacks {
+  onSelectObject: (id: string | null) => void;
+  onMoveObject: (id: string, pose: Pose) => void;
+  onDropMount?: (childId: string, parentId: string) => void;
+  onDropPour?: (fromId: string, toId: string) => void;
+  onTapBenchPlace: (worldPos: { x: number; y: number; z: number }) => void;
+}
+
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.55, 2.05);
+const DEFAULT_TARGET = new THREE.Vector3(0.05, 0.12, 0.02);
+
+export class LabSceneManager {
+  private container: HTMLElement;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+  private controls: OrbitControls;
+  private timer: THREE.Timer;
+  private visuals = new Map<string, ApparatusVisual>();
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private draggingId: string | null = null;
+  private selectedId: string | null = null;
+  private tapPlaceArmed = false;
+  private lowSpec = false;
+  private dirLight!: THREE.DirectionalLight;
+  private latestState: RoomState | null = null;
+  private callbacks: SceneInteractionCallbacks;
+  private resizeObserver: ResizeObserver;
+
+  constructor(container: HTMLElement, callbacks: SceneInteractionCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xdbeaf0);
+    this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
+
+    const w = Math.max(container.clientWidth, 320);
+    const h = Math.max(container.clientHeight, 240);
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.08, 40);
+    this.camera.position.copy(DEFAULT_CAMERA_POS);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.style.touchAction = 'none';
+    container.appendChild(this.renderer.domElement);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.copy(DEFAULT_TARGET);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI * 0.47;
+    this.controls.minDistance = 0.65;
+    this.controls.maxDistance = 4.6;
+    this.controls.update();
+
+    this.timer = new THREE.Timer();
+    this.timer.connect(document);
+
+    this.buildBrightScienceRoom();
+    this.bindPointerEvents();
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+
+    this.renderer.setAnimationLoop(() => this.renderFrame());
+  }
+
+  private buildBrightScienceRoom(): void {
+    // Soft daylight illumination
+    const hemi = new THREE.HemisphereLight(0xf6fcff, 0xa8bcc4, 0.95);
+    this.scene.add(hemi);
+
+    this.dirLight = new THREE.DirectionalLight(0xfffcf2, 1.35);
+    this.dirLight.position.set(2.8, 4.4, 2.6);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.camera.near = 0.5;
+    this.dirLight.shadow.camera.far = 12;
+    this.dirLight.shadow.camera.left = -2.6;
+    this.dirLight.shadow.camera.right = 2.6;
+    this.dirLight.shadow.camera.top = 2.2;
+    this.dirLight.shadow.camera.bottom = -2.2;
+    this.dirLight.shadow.bias = -0.0005;
+    this.scene.add(this.dirLight);
+
+    const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
+    fillLight.position.set(-2.5, 2.2, -1.8);
+    this.scene.add(fillLight);
+
+    // Main Lab Workbench (top surface at y = 0 for clean placement math!)
+    const topGeo = new THREE.BoxGeometry(3.4, 0.08, 1.35);
+    const topMat = new THREE.MeshStandardMaterial({ color: 0xeef3f4, roughness: 0.42, metalness: 0.05 });
+    const benchTop = new THREE.Mesh(topGeo, topMat);
+    benchTop.position.set(0.05, -0.04, 0.05);
+    benchTop.receiveShadow = true;
+    this.scene.add(benchTop);
+
+    // Subtle dark rubber protective lab mat center
+    const matGeo = new THREE.BoxGeometry(3.2, 0.004, 1.18);
+    const matMat = new THREE.MeshStandardMaterial({ color: 0x2b434b, roughness: 0.78, metalness: 0.04 });
+    const labMat = new THREE.Mesh(matGeo, matMat);
+    labMat.position.set(0.05, -0.001, 0.05);
+    labMat.receiveShadow = true;
+    this.scene.add(labMat);
+
+    // Cart track rail on left side of bench
+    const trackGeo = new THREE.BoxGeometry(1.15, 0.012, 0.28);
+    const trackMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, metalness: 0.65, roughness: 0.35 });
+    const track = new THREE.Mesh(trackGeo, trackMat);
+    track.position.set(-0.98, 0.006, 0.25);
+    track.receiveShadow = true;
+    this.scene.add(track);
+
+    // Warm oak wooden table frame & legs upgraded with Nano Banana wood PBR texture!
+    const texLoader = new THREE.TextureLoader();
+    const woodTex = texLoader.load('/textures/lab-bench-wood.jpg');
+    woodTex.colorSpace = THREE.SRGBColorSpace;
+    woodTex.wrapS = THREE.RepeatWrapping;
+    woodTex.wrapT = THREE.RepeatWrapping;
+    woodTex.repeat.set(2, 1);
+
+    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xf4e3cf, roughness: 0.65 });
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.14, 1.22), woodMat);
+    apron.position.set(0.05, -0.15, 0.05);
+    this.scene.add(apron);
+
+    const legGeo = new THREE.BoxGeometry(0.1, 0.85, 0.1);
+    for (const lx of [-1.52, 1.62]) {
+      for (const lz of [-0.5, 0.6]) {
+        const leg = new THREE.Mesh(legGeo, woodMat);
+        leg.position.set(lx, -0.5, lz);
+        this.scene.add(leg);
+      }
+    }
+
+    // Science room floor & back wall
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 14),
+      new THREE.MeshStandardMaterial({ color: 0xd4dfe2, roughness: 0.85 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.92;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    const backWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, 5),
+      new THREE.MeshStandardMaterial({ color: 0xf4f8f7, roughness: 0.9 })
+    );
+    backWall.position.set(0, 1.5, -2.4);
+    this.scene.add(backWall);
+
+    // Back wall reagent cabinet + sink silhouette for authentic elementary science classroom depth
+    const cabMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xedd7bc, roughness: 0.62 });
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.8, 0.45), cabMat);
+    cabinet.position.set(-1.7, 0.1, -2.1);
+    this.scene.add(cabinet);
+
+    const glassDoor = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.25, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0xbde2ee, transparent: true, opacity: 0.45, roughness: 0.1 })
+    );
+    glassDoor.position.set(-1.7, 0.45, -1.87);
+    this.scene.add(glassDoor);
+
+    // Framed Nano Banana Korean Elementary Science Safety Poster on back wall!
+    const posterTex = texLoader.load('/textures/science-room-poster.jpg');
+    posterTex.colorSpace = THREE.SRGBColorSpace;
+    const posterFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(1.22, 0.88, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.45 })
+    );
+    posterFrame.position.set(-0.35, 1.12, -2.35);
+    this.scene.add(posterFrame);
+    const posterFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.16, 0.82),
+      new THREE.MeshBasicMaterial({ map: posterTex })
+    );
+    posterFace.position.set(-0.35, 1.12, -2.332);
+    this.scene.add(posterFace);
+
+    const whiteboard = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 0.95, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 })
+    );
+    whiteboard.position.set(1.12, 1.12, -2.36);
+    this.scene.add(whiteboard);
+
+    // Lab sink on right back side
+    const sinkBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.9, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0xe0eaec, roughness: 0.5 })
+    );
+    sinkBase.position.set(2.15, -0.45, -2.0);
+    this.scene.add(sinkBase);
+    const faucet = new THREE.Mesh(
+      new THREE.TorusGeometry(0.08, 0.014, 10, 18, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0xcfd8dc, metalness: 0.9, roughness: 0.15 })
+    );
+    faucet.position.set(2.15, 0.08, -2.18);
+    this.scene.add(faucet);
+  }
+
+  setTapPlaceArmed(armed: boolean): void {
+    this.tapPlaceArmed = armed;
+    this.renderer.domElement.style.cursor = armed ? 'crosshair' : 'default';
+  }
+
+  setLowSpec(enabled: boolean): void {
+    this.lowSpec = enabled;
+    this.renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !enabled;
+    this.dirLight.castShadow = !enabled;
+  }
+
+  setSelectedObject(id: string | null): void {
+    this.selectedId = id;
+    for (const [objId, vis] of this.visuals.entries()) {
+      const ring = vis.group.getObjectByName('selection-ring') as THREE.Mesh | undefined;
+      if (ring) {
+        (ring.material as THREE.MeshBasicMaterial).opacity = objId === id ? 0.95 : 0;
+      }
+    }
+  }
+
+  focusSelected(): void {
+    if (!this.selectedId) return;
+    const vis = this.visuals.get(this.selectedId);
+    if (!vis) return;
+    const pos = vis.group.position;
+    this.controls.target.set(pos.x, pos.y + 0.08, pos.z);
+    this.camera.position.set(pos.x + 0.35, pos.y + 0.52, pos.z + 0.68);
+    this.controls.update();
+  }
+
+  resetCamera(): void {
+    this.camera.position.copy(DEFAULT_CAMERA_POS);
+    this.controls.target.copy(DEFAULT_TARGET);
+    this.controls.update();
+  }
+
+  syncState(state: RoomState): void {
+    this.latestState = state;
+    const activeIds = new Set(state.objects.map((o) => o.id));
+
+    // Remove deleted objects
+    for (const [id, vis] of this.visuals.entries()) {
+      if (!activeIds.has(id)) {
+        this.scene.remove(vis.group);
+        vis.dispose();
+        this.visuals.delete(id);
+      }
+    }
+
+    // Create or update objects
+    for (const obj of state.objects) {
+      let vis = this.visuals.get(obj.id);
+      if (!vis) {
+        vis = createApparatusVisual(obj);
+        this.scene.add(vis.group);
+        this.visuals.set(obj.id, vis);
+      }
+
+      // Compute world position (if mounted on cart/scale/hotplate, follow parent!)
+      const worldPos = this.computeWorldPosition(obj, state.objects);
+      vis.group.position.set(worldPos.x, worldPos.y, worldPos.z);
+      vis.group.rotation.set(obj.pose.rotation.x, obj.pose.rotation.y, obj.pose.rotation.z);
+    }
+
+    this.setSelectedObject(this.selectedId);
+  }
+
+  private computeWorldPosition(obj: LabObject, all: LabObject[]): { x: number; y: number; z: number } {
+    if (obj.containerId) {
+      const parent = all.find((o) => o.id === obj.containerId);
+      if (parent) {
+        const pPos = this.computeWorldPosition(parent, all);
+        const yOffset = parent.type === 'cart' ? 0.1 : parent.type === 'scale' ? 0.068 : parent.type === 'hotplate' ? 0.065 : 0.08;
+        return { x: pPos.x, y: pPos.y + yOffset, z: pPos.z };
+      }
+    }
+    // Cart animates along track by position_m!
+    if (obj.type === 'cart') {
+      const shift = Math.min(0.85, (obj.meta.position_m ?? 0) * 0.42);
+      return { x: obj.pose.position.x + shift, y: 0.012, z: obj.pose.position.z };
+    }
+    return { x: obj.pose.position.x, y: 0.002, z: obj.pose.position.z };
+  }
+
+  private updatePointerFromEvent(e: PointerEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private findHitObjectId(): string | null {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const groups = [...this.visuals.values()].map((v) => v.group);
+    const hits = this.raycaster.intersectObjects(groups, true);
+    if (hits.length === 0) return null;
+    let cur: THREE.Object3D | null = hits[0].object;
+    while (cur) {
+      if (cur.userData?.objectId) return cur.userData.objectId as string;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  private bindPointerEvents(): void {
+    const dom = this.renderer.domElement;
+
+    dom.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      this.updatePointerFromEvent(e);
+
+      if (this.tapPlaceArmed) {
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
+          this.tapPlaceArmed = false;
+          dom.style.cursor = 'default';
+          this.callbacks.onTapBenchPlace({
+            x: Math.max(-1.45, Math.min(1.45, pt.x)),
+            y: 0.05,
+            z: Math.max(-0.48, Math.min(0.48, pt.z))
+          });
+          return;
+        }
+      }
+
+      const hitId = this.findHitObjectId();
+      if (hitId) {
+        this.callbacks.onSelectObject(hitId);
+        // Separate object drag from camera orbit! (00_README.md tablet requirement)
+        const obj = this.latestState?.objects.find((o) => o.id === hitId);
+        if (obj && !obj.containerId && obj.type !== 'cart') {
+          this.draggingId = hitId;
+          this.controls.enabled = false;
+          dom.setPointerCapture(e.pointerId);
+        }
+      } else {
+        this.callbacks.onSelectObject(null);
+      }
+    });
+
+    dom.addEventListener('pointermove', (e) => {
+      if (!this.draggingId) return;
+      this.updatePointerFromEvent(e);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const pt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
+        const clampedX = Math.max(-1.45, Math.min(1.45, pt.x));
+        const clampedZ = Math.max(-0.48, Math.min(0.48, pt.z));
+        const vis = this.visuals.get(this.draggingId);
+        if (vis) {
+          vis.group.position.set(clampedX, 0.002, clampedZ);
+        }
+      }
+    });
+
+    const endDrag = (e: PointerEvent) => {
+      if (!this.draggingId) return;
+      const id = this.draggingId;
+      this.draggingId = null;
+      this.controls.enabled = true;
+      try {
+        dom.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      const vis = this.visuals.get(id);
+      if (vis && this.latestState) {
+        const draggedObj = this.latestState.objects.find((o) => o.id === id);
+        const dropX = vis.group.position.x;
+        const dropZ = vis.group.position.z;
+
+        // Interactive 3D Drag-to-Mount & Drag-to-Pour proximity detection!
+        if (draggedObj && ['beaker', 'cup', 'evaporating_dish', 'reagent_bottle'].includes(draggedObj.type)) {
+          let bestTarget: LabObject | null = null;
+          let bestDist = 0.23;
+          for (const other of this.latestState.objects) {
+            if (other.id === id) continue;
+            const oVis = this.visuals.get(other.id);
+            if (!oVis) continue;
+            const dx = oVis.group.position.x - dropX;
+            const dz = oVis.group.position.z - dropZ;
+            const dist = Math.hypot(dx, dz);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestTarget = other;
+            }
+          }
+          if (bestTarget) {
+            if (['scale', 'cart', 'hotplate'].includes(bestTarget.type) && this.callbacks.onDropMount) {
+              this.callbacks.onDropMount(id, bestTarget.id);
+              return;
+            }
+            if (['beaker', 'cup', 'evaporating_dish'].includes(bestTarget.type) && this.callbacks.onDropPour) {
+              this.callbacks.onDropPour(id, bestTarget.id);
+              return;
+            }
+          }
+        }
+
+        this.callbacks.onMoveObject(id, {
+          position: { x: dropX, y: 0.05, z: dropZ },
+          rotation: { x: vis.group.rotation.x, y: vis.group.rotation.y, z: vis.group.rotation.z }
+        });
+      }
+    };
+
+    dom.addEventListener('pointerup', endDrag);
+    dom.addEventListener('pointercancel', endDrag);
+  }
+
+  private renderFrame(): void {
+    this.timer.update();
+    const elapsed = this.timer.getElapsed();
+    this.controls.update();
+
+    if (this.latestState) {
+      for (const obj of this.latestState.objects) {
+        const vis = this.visuals.get(obj.id);
+        vis?.update(obj, elapsed, this.lowSpec);
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private handleResize(): void {
+    const w = Math.max(this.container.clientWidth, 320);
+    const h = Math.max(this.container.clientHeight, 240);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  dispose(): void {
+    this.renderer.setAnimationLoop(null);
+    this.resizeObserver.disconnect();
+    this.timer.dispose();
+    this.controls.dispose();
+    for (const vis of this.visuals.values()) vis.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
