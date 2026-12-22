@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { GraphicsQuality } from '../core/types.ts';
 import {
   evaluateElbowAnatomy,
   evaluatePlantGrowth,
@@ -404,9 +406,26 @@ export class LifeSceneManager {
     this.anatomyGroup.add(this.contactBeadsGroup);
   }
 
+  private hqEnvTex: THREE.Texture | null = null;
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    if (quality === 'high' && !this.hqEnvTex) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const env = new RoomEnvironment();
+      this.hqEnvTex = pmrem.fromScene(env, 0.04).texture;
+      env.dispose();
+      pmrem.dispose();
+    }
+    this.scene.environment = quality === 'low' ? null : this.hqEnvTex;
+    this.renderer.toneMappingExposure = quality === 'high' ? 1.15 : 1.02;
+    this.renderer.setPixelRatio(
+      quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
+    );
+    this.renderer.shadowMap.enabled = quality !== 'low';
+  }
+
   setLowSpec(enabled: boolean): void {
-    this.renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !enabled;
+    this.setGraphicsQuality(enabled ? 'low' : 'standard');
   }
 
   resetCamera(): void {

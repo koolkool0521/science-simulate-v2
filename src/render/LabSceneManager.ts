@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { LabObject, Pose, RoomState } from '../core/types.ts';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
 
@@ -30,7 +31,11 @@ export class LabSceneManager {
   private selectedId: string | null = null;
   private tapPlaceArmed = false;
   private lowSpec = false;
+  private graphicsQuality: GraphicsQuality = 'high';
   private dirLight!: THREE.DirectionalLight;
+  private warmSunLight!: THREE.DirectionalLight;
+  private hqEnvTex: THREE.Texture | null = null;
+  private dustMotes: THREE.Points | null = null;
   private latestState: RoomState | null = null;
   private callbacks: SceneInteractionCallbacks;
   private resizeObserver: ResizeObserver;
@@ -74,6 +79,8 @@ export class LabSceneManager {
     this.animator = new ActionAnimator(this.scene);
 
     this.buildBrightScienceRoom();
+    this.initHighQualityEnv();
+    this.setGraphicsQuality('high');
     this.bindPointerEvents();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -103,6 +110,46 @@ export class LabSceneManager {
     const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
     fillLight.position.set(-2.5, 2.2, -1.8);
     this.scene.add(fillLight);
+
+    // Warm classroom window sunlight accent (High-Quality Mode!)
+    this.warmSunLight = new THREE.DirectionalLight(0xffe6b8, 0.72);
+    this.warmSunLight.position.set(-3.2, 2.9, 1.8);
+    this.scene.add(this.warmSunLight);
+
+    // Warm bright sunlit classroom window on left side wall
+    const winFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 1.5, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0xfff8eb, roughness: 0.4 })
+    );
+    winFrame.position.set(-3.6, 1.25, -0.4);
+    this.scene.add(winFrame);
+    const winPane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.86, 1.36),
+      new THREE.MeshBasicMaterial({ color: 0xeaf8ff })
+    );
+    winPane.rotation.y = Math.PI / 2;
+    winPane.position.set(-3.55, 1.25, -0.4);
+    this.scene.add(winPane);
+
+    // Subtle golden sunlight dust motes floating gently in High-Quality Mode
+    const moteCount = 90;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 4.4;
+      motePos[i * 3 + 1] = 0.25 + Math.random() * 1.9;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 2.6;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xfff2c6,
+      size: 0.022,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false
+    });
+    this.dustMotes = new THREE.Points(moteGeo, moteMat);
+    this.scene.add(this.dustMotes);
 
     // Main Lab Workbench (top surface at y = 0 for clean placement math!)
     const topGeo = new THREE.BoxGeometry(3.4, 0.08, 1.35);
@@ -227,16 +274,60 @@ export class LabSceneManager {
     this.scene.add(faucet);
   }
 
+  private initHighQualityEnv(): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.hqEnvTex = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+  }
+
   setTapPlaceArmed(armed: boolean): void {
     this.tapPlaceArmed = armed;
     this.renderer.domElement.style.cursor = armed ? 'crosshair' : 'default';
   }
 
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.lowSpec = quality === 'low';
+    if (quality === 'high') {
+      this.scene.background = new THREE.Color(0xeaf5fb);
+      this.scene.fog = new THREE.Fog(0xeaf5fb, 8.5, 18);
+      this.scene.environment = this.hqEnvTex;
+      this.renderer.toneMappingExposure = 1.15;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.dirLight.castShadow = true;
+      this.dirLight.intensity = 1.5;
+      this.warmSunLight.visible = true;
+      if (this.dustMotes) this.dustMotes.visible = true;
+    } else if (quality === 'standard') {
+      this.scene.background = new THREE.Color(0xdbeaf0);
+      this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
+      this.scene.environment = this.hqEnvTex;
+      this.renderer.toneMappingExposure = 1.05;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.dirLight.castShadow = true;
+      this.dirLight.intensity = 1.3;
+      this.warmSunLight.visible = false;
+      if (this.dustMotes) this.dustMotes.visible = false;
+    } else {
+      this.scene.background = new THREE.Color(0xdbeaf0);
+      this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
+      this.scene.environment = null;
+      this.renderer.toneMappingExposure = 1.02;
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.dirLight.castShadow = false;
+      this.dirLight.intensity = 1.25;
+      this.warmSunLight.visible = false;
+      if (this.dustMotes) this.dustMotes.visible = false;
+    }
+  }
+
   setLowSpec(enabled: boolean): void {
-    this.lowSpec = enabled;
-    this.renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !enabled;
-    this.dirLight.castShadow = !enabled;
+    this.setGraphicsQuality(enabled ? 'low' : 'standard');
   }
 
   setSelectedObject(id: string | null): void {
@@ -479,6 +570,11 @@ export class LabSceneManager {
 
     this.animator.update(dt, (id) => this.visuals.get(id)?.group);
 
+    if (this.dustMotes && this.dustMotes.visible && this.graphicsQuality === 'high') {
+      this.dustMotes.rotation.y = elapsed * 0.025;
+      this.dustMotes.position.y = Math.sin(elapsed * 0.6) * 0.04;
+    }
+
     if (this.latestState) {
       for (const obj of this.latestState.objects) {
         const vis = this.visuals.get(obj.id);
@@ -504,6 +600,7 @@ export class LabSceneManager {
     this.timer.dispose();
     this.controls.dispose();
     for (const vis of this.visuals.values()) vis.dispose();
+    this.hqEnvTex?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

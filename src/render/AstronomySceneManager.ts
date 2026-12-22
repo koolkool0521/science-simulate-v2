@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { type AstronomyMetrics, type AstronomyState, computeAstronomyMetrics } from '../core/astronomy.ts';
+import type { GraphicsQuality } from '../core/types.ts';
 
 export interface AstroSceneCallbacks {
   onDragOrbit: (orbitAngle_deg: number) => void;
@@ -366,10 +367,18 @@ export class AstronomySceneManager {
     );
   }
 
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    const low = quality === 'low';
+    this.lowSpec = low;
+    this.renderer.setPixelRatio(
+      quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
+    );
+    this.renderer.toneMappingExposure = quality === 'high' ? 1.18 : 1.05;
+    this.starPoints.visible = !low;
+  }
+
   setLowSpec(enabled: boolean): void {
-    this.lowSpec = enabled;
-    this.renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.starPoints.visible = !enabled;
+    this.setGraphicsQuality(enabled ? 'low' : 'standard');
   }
 
   resetCamera(): void {

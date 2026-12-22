@@ -332,11 +332,11 @@ const hud = new HudController(appRoot, {
     hud.setSculptSign(sign);
     refreshAll(false);
   },
-  onToggleLowSpec: (enabled) => {
-    sceneA.setLowSpec(enabled);
-    sceneC.setLowSpec(enabled);
-    sceneB.setLowSpec(enabled);
-    sceneD.setLowSpec(enabled);
+  onSetGraphicsQuality: (quality) => {
+    sceneA.setGraphicsQuality(quality);
+    sceneC.setGraphicsQuality(quality);
+    sceneB.setGraphicsQuality(quality);
+    sceneD.setGraphicsQuality(quality);
     refreshAll(false);
   },
   onSwitchRoomTab: (roomId) => {
@@ -485,6 +485,12 @@ sceneB = new EarthSceneManager(hud.getEarthCanvasHost(), {
 });
 
 sceneD = new LifeSceneManager(hud.getLifeCanvasHost());
+
+// Default to High-Quality Studio Mode across all 4 labs!
+sceneA.setGraphicsQuality('high');
+sceneC.setGraphicsQuality('high');
+sceneB.setGraphicsQuality('high');
+sceneD.setGraphicsQuality('high');
 
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;

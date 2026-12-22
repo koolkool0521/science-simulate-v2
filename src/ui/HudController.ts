@@ -21,7 +21,7 @@ import type { MistakeRecord } from '../core/diagnostics.ts';
 import { computeErosionMetrics, type EarthCommand, type EarthState } from '../core/earth.ts';
 import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState } from '../core/life.ts';
 import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
-import type { ApparatusType, Command, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
+import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
 import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
@@ -42,7 +42,7 @@ export interface HudCallbacks {
   onResetEarthCamera: () => void;
   onResetLifeCamera: () => void;
   onToggleSculptSign: (sign: 1 | -1) => void;
-  onToggleLowSpec: (enabled: boolean) => void;
+  onSetGraphicsQuality: (quality: GraphicsQuality) => void;
   onSwitchRoomTab: (roomId: RoomId) => void;
   onCopySunlightToB: () => void;
   onImportSunlightIntoB: () => void;
@@ -51,24 +51,31 @@ export interface HudCallbacks {
   onOpenPortal: (tab?: 'teacher' | 'student') => void;
 }
 
-const CABINET_TOOLS: Array<{ type: ApparatusType; label: string }> = [
-  { type: 'beaker', label: '비커 (250mL)' },
-  { type: 'cup', label: '관찰 컵' },
-  { type: 'dropper', label: '스포이트' },
-  { type: 'cart', label: '실험 수레' },
-  { type: 'scale', label: '전자저울' },
-  { type: 'thermometer', label: '온도계' },
-  { type: 'funnel', label: '거름 깔때기' },
-  { type: 'evaporating_dish', label: '증발 접시' },
-  { type: 'hotplate', label: '가상 발열판' },
-  { type: 'gas_collector', label: '기체 포집기' },
-  { type: 'syringe', label: '가상 주사기' },
-  { type: 'color_chart', label: '지시약 색표' },
-  { type: 'battery', label: '전지 (1.5V)' },
-  { type: 'switch', label: '스위치' },
-  { type: 'bulb', label: '꼬마전구' },
-  { type: 'floater', label: '진하기 뜨개' }
+const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string }> = [
+  { type: 'beaker', label: '비커 (250mL)', emoji: '🧪' },
+  { type: 'cup', label: '관찰 컵', emoji: '🥛' },
+  { type: 'dropper', label: '스포이트', emoji: '💧' },
+  { type: 'cart', label: '실험 수레', emoji: '🚗' },
+  { type: 'scale', label: '전자저울', emoji: '⚖️' },
+  { type: 'thermometer', label: '온도계', emoji: '🌡️' },
+  { type: 'funnel', label: '거름 깔때기', emoji: '⏳' },
+  { type: 'evaporating_dish', label: '증발 접시', emoji: '🍽️' },
+  { type: 'hotplate', label: '가상 발열판', emoji: '🔥' },
+  { type: 'gas_collector', label: '기체 포집기', emoji: '🫧' },
+  { type: 'syringe', label: '가상 주사기', emoji: '💉' },
+  { type: 'color_chart', label: '지시약 색표', emoji: '🎨' },
+  { type: 'battery', label: '전지 (1.5V)', emoji: '🔋' },
+  { type: 'switch', label: '스위치', emoji: '🔘' },
+  { type: 'bulb', label: '꼬마전구', emoji: '💡' },
+  { type: 'floater', label: '진하기 뜨개', emoji: '🛟' }
 ];
+
+const ROOM_ICONS: Record<RoomId, string> = {
+  A: '🧪',
+  C: '🌌',
+  B: '🌋',
+  D: '🌱'
+};
 
 export class HudController {
   private root: HTMLElement;
@@ -81,13 +88,14 @@ export class HudController {
   private currentRoomTab: RoomId = 'A';
   private selectedId: string | null = null;
   private armedTool: ApparatusType | null = null;
+  private armedToolLabel: string | null = null;
   private sculptSign: 1 | -1 = 1;
-  private lowSpec = false;
+  private graphicsQuality: GraphicsQuality = 'high';
   private teacherModalOpen = false;
   private session: ActiveSessionContext = { role: 'guest' };
   private studentRecord: StudentSessionRecord | null = null;
   private disambiguation: DisambiguationOption[] | null = null;
-  private chatFeedback = '채팅으로 도구를 요청하거나 도구장에서 탭·드래그하세요.';
+  private chatFeedback = '💬 "비커 2개 줘", "스포이트 줘"처럼 말하거나 아래 도구 버튼을 톡 눌러 보세요!';
   private anonymousSessionId = `anon-${Math.random().toString(36).slice(2, 8)}`;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
@@ -129,8 +137,9 @@ export class HudController {
     this.selectedId = id;
   }
 
-  setArmedTool(type: ApparatusType | null): void {
+  setArmedTool(type: ApparatusType | null, label?: string): void {
     this.armedTool = type;
+    this.armedToolLabel = type ? label ?? type : null;
   }
 
   setRoomTab(roomId: RoomId): void {
@@ -142,8 +151,9 @@ export class HudController {
       <div class="app-shell">
         <header class="topbar">
           <div class="brand">
-            <span>Science Simulate v2</span>
-            <small>3D 가상 과학실</small>
+            <span class="brand-badge">🔬</span>
+            <span>신나는 3D 과학실</span>
+            <small>초등 탐구실</small>
           </div>
           <nav class="tab-group" id="room-tabs"></nav>
           <div class="action-group" id="top-actions"></div>
@@ -157,6 +167,7 @@ export class HudController {
               <div id="canvas-host-c" style="position:absolute;inset:0;display:none"></div>
               <div id="canvas-host-b" style="position:absolute;inset:0;display:none"></div>
               <div id="canvas-host-d" style="position:absolute;inset:0;display:none"></div>
+              <div id="tap-place-banner-slot"></div>
               <div class="telemetry-pill" id="telemetry-pill"></div>
               <div class="viewport-overlay-bar" id="viewport-bar"></div>
               <div id="planned-overlay"></div>
@@ -293,7 +304,7 @@ export class HudController {
       .map((rid) => {
         const meta = ROOM_META[rid];
         const active = this.currentRoomTab === rid ? 'active' : '';
-        return `<button class="btn sm ${active}" data-room="${rid}">${rid} · ${meta.name} (${meta.count})</button>`;
+        return `<button class="btn room-tab-btn ${active}" data-room="${rid}">${ROOM_ICONS[rid]} ${meta.name}</button>`;
       })
       .join('');
     tabsEl.querySelectorAll('button').forEach((btn) => {
@@ -313,10 +324,10 @@ export class HudController {
     const isStudent = this.session.role === 'student';
     const roleLabel =
       isStudent
-        ? `${this.session.classCode} · ${this.session.studentNumber}번 ${this.session.studentName}`
+        ? `🎒 ${this.session.studentNumber}번 ${this.session.studentName}`
         : this.session.role === 'teacher'
-        ? `교사: ${this.session.teacherName}`
-        : '학급 평가 / 로그인';
+        ? `👩‍🏫 ${this.session.teacherName}`
+        : '🏫 학급 입장';
 
     actionsEl.innerHTML = `
       <button class="btn sm primary" id="btn-open-portal">${roleLabel}</button>
@@ -330,10 +341,14 @@ export class HudController {
               )
               .join('')
       }
-      <button class="btn sm ${this.lowSpec ? 'active' : ''}" id="btn-lowspec">저사양 ${this.lowSpec ? 'ON' : 'OFF'}</button>
-      <button class="btn sm" id="btn-undo" ${canUndo ? '' : 'disabled'}>되돌리기</button>
-      ${isStudent ? '' : '<button class="btn sm" id="btn-teacher">루브릭 요약</button>'}
-      <button class="btn sm danger" id="btn-reset">초기화</button>
+      <div class="quality-pill" role="group" aria-label="화면 화질 모드">
+        <button class="${this.graphicsQuality === 'high' ? 'active-hq' : ''}" data-quality="high" title="스튜디오 반사광·유리 광택·부드러운 그림자">✨ 고품질</button>
+        <button class="${this.graphicsQuality === 'standard' ? 'active-std' : ''}" data-quality="standard" title="균형 잡힌 일반 화질">⚡ 일반</button>
+        <button class="${this.graphicsQuality === 'low' ? 'active-low' : ''}" data-quality="low" title="스마트패드 배터리 절약 모드">🔋 저사양</button>
+      </div>
+      <button class="btn sm" id="btn-undo" ${canUndo ? '' : 'disabled'}>↩️ 되돌리기</button>
+      ${isStudent ? '' : '<button class="btn sm grape" id="btn-teacher">📊 평가표</button>'}
+      <button class="btn sm danger" id="btn-reset">🔄 처음부터</button>
     `;
 
     actionsEl.querySelector('#btn-open-portal')?.addEventListener('click', () => {
@@ -349,9 +364,12 @@ export class HudController {
         else this.callbacks.onCommand({ action: 'set_mode', source: 'ui', mode: m });
       });
     });
-    actionsEl.querySelector('#btn-lowspec')?.addEventListener('click', () => {
-      this.lowSpec = !this.lowSpec;
-      this.callbacks.onToggleLowSpec(this.lowSpec);
+    actionsEl.querySelectorAll('[data-quality]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const q = b.getAttribute('data-quality') as GraphicsQuality;
+        this.graphicsQuality = q;
+        this.callbacks.onSetGraphicsQuality(q);
+      });
     });
     actionsEl.querySelector('#btn-undo')?.addEventListener('click', () => this.callbacks.onUndo());
     actionsEl.querySelector('#btn-teacher')?.addEventListener('click', () => {
@@ -388,9 +406,9 @@ export class HudController {
 
     el.innerHTML = `
       <div>
-        <div class="task-question">${activeView.id} · ${activeView.question}</div>
-        <small style="color: var(--muted)">
-          [${activeView.unit} / ${activeView.type}] · 주제를 바꿔도 현재 실험실 상태는 초기화되지 않습니다.
+        <div class="task-question"><span class="task-chip">오늘의 탐구</span> ${activeView.question}</div>
+        <small style="color: var(--muted);font-weight:700">
+          ${activeView.id} · ${activeView.unit} · 다른 주제를 골라도 실험대 위 도구는 그대로 남아요!
         </small>
       </div>
       <select id="task-select" aria-label="탐구 주제 선택">
@@ -469,10 +487,10 @@ export class HudController {
 
     el.innerHTML = `
       <div class="card">
-        <h3>채팅 도구 호출</h3>
+        <h3>💬 말로 도구 꺼내기</h3>
         <div class="chat-row">
           <input id="chat-input" type="text" placeholder="예: 비커 두 개, 스포이트" aria-label="실험 도구 요청" />
-          <button class="btn primary sm" id="chat-send">호출</button>
+          <button class="btn primary sm" id="chat-send">꺼내기</button>
         </div>
         <div class="notice">${this.chatFeedback}</div>
         ${
@@ -490,7 +508,7 @@ export class HudController {
       </div>
 
       <div class="card">
-        <h3>도구 꺼내기 <small>(드래그 또는 탭 후 실험대 클릭)</small></h3>
+        <h3>🧰 도구 꺼내기 <small>톡 누르고 실험대 클릭!</small></h3>
         <div class="tool-grid" id="tool-grid">
           ${CABINET_TOOLS.map((t) => {
             const cls = [
@@ -501,15 +519,16 @@ export class HudController {
               .filter(Boolean)
               .join(' ');
             return `<button class="${cls}" draggable="true" data-tool="${t.type}" data-label="${t.label}">
+              <span class="tool-emoji">${t.emoji}</span>
               <span>${t.label}</span>
-              ${recommended.has(t.type) ? '<small style="color:var(--primary)">추천</small>' : ''}
+              ${recommended.has(t.type) ? '<small style="color:var(--primary-dark)">⭐ 추천</small>' : ''}
             </button>`;
           }).join('')}
         </div>
       </div>
 
       <div class="card">
-        <h3>실험대 도구 목록 (${state.objects.length}) <small>×로 치우기</small></h3>
+        <h3>📋 실험대 위 도구 (${state.objects.length}) <small>🗑️로 치우기</small></h3>
         <div class="inspector-row" id="obj-list">
           ${state.objects
             .map((o) => {
@@ -519,12 +538,12 @@ export class HudController {
               const totalM = getContentsMass_g(o);
               const amtLabel =
                 totalM < 0.05 ? '비어 있음' : liqMass >= totalM * 0.5 ? `${liqMass.toFixed(0)} mL` : `${totalM.toFixed(1)} g`;
-              return `<div style="display:flex;gap:4px;width:100%">
+              return `<div style="display:flex;gap:6px;width:100%">
                 <button class="btn sm ${this.selectedId === o.id ? 'active' : ''}" data-pick="${o.id}" style="flex:1;justify-content:space-between">
                   <span>${o.label}</span>
-                  <small>${amtLabel}</small>
+                  <small style="font-family:var(--font-body);font-weight:700">${amtLabel}</small>
                 </button>
-                <button class="btn sm danger" data-remove="${o.id}" title="${o.label} 실험대에서 치우기" aria-label="${o.label} 치우기" style="padding:0 10px">×</button>
+                <button class="btn sm danger" data-remove="${o.id}" title="${o.label} 실험대에서 치우기" aria-label="${o.label} 치우기" style="padding:0 12px">🗑️</button>
               </div>`;
             })
             .join('')}
@@ -532,8 +551,8 @@ export class HudController {
       </div>
 
       <details class="card">
-        <summary style="cursor:pointer;font-weight:700;color:var(--primary-dark)">실험 조작·애니메이션 안내도 보기</summary>
-        <img src="/textures/lab-action-flow.svg" alt="3D 실험 도구 상호작용 및 애니메이션 안내도" style="width:100%;border-radius:10px;border:1px solid var(--border)" />
+        <summary style="cursor:pointer;font-family:var(--font-display);font-size:16px;color:#c85a12">📖 실험 조작·애니메이션 안내도 보기</summary>
+        <img src="/textures/lab-action-flow.svg" alt="3D 실험 도구 상호작용 및 애니메이션 안내도" style="width:100%;border-radius:14px;border:2px solid var(--border)" />
       </details>
     `;
 
@@ -584,12 +603,15 @@ export class HudController {
       tile.addEventListener('click', () => {
         if (this.armedTool === type) {
           this.armedTool = null;
+          this.armedToolLabel = null;
           this.callbacks.onArmTapPlace(null);
         } else {
           this.armedTool = type;
+          this.armedToolLabel = label;
           this.callbacks.onArmTapPlace(type, label);
         }
         this.renderLeftPanel(state);
+        this.renderTelemetryAndOverlay(state);
       });
     });
 
@@ -612,27 +634,35 @@ export class HudController {
   }
 
   private renderTelemetryAndOverlay(state: RoomState): void {
+    const bannerSlot = this.root.querySelector('#tap-place-banner-slot');
+    if (bannerSlot) {
+      bannerSlot.innerHTML = this.armedTool
+        ? `<div class="tap-place-banner">👆 <b>${this.armedToolLabel ?? '도구'}</b> 놓을 곳을 실험대에서 톡! 누르세요</div>`
+        : '';
+    }
+
     const pill = this.root.querySelector('#telemetry-pill')!;
     const sysMass = getSystemContentsMass_g(state.objects, state.environment);
     const cart = state.objects.find((o) => o.id === 'cart-1');
     const gas = state.objects.find((o) => o.id === 'gas-1');
     const scale = state.objects.find((o) => o.id === 'scale-1');
+    const qLabel =
+      this.graphicsQuality === 'high' ? '✨ 고품질' : this.graphicsQuality === 'standard' ? '⚡ 일반' : '🔋 저사양';
     pill.innerHTML = `
-      <div><b>tick ${state.tick}</b> · 가지 ${state.branchId}</div>
-      <div>시스템 보존 질량: <b>${sysMass.toFixed(4)} g</b></div>
-      <div>방출 CO₂: <b>${state.environment.escapedGas_g.toFixed(4)} g</b> (${(gas?.meta.collectedGasVolume_mL ?? 0).toFixed(1)} mL)</div>
-      <div>증발 수증기: <b>${state.environment.evaporatedWater_g.toFixed(2)} g</b></div>
-      ${cart ? `<div>수레 가속도: <b>${(cart.meta.accel_m_s2 ?? 0).toFixed(2)} m/s²</b> (총 ${getRecursiveTotalMass_g(cart.id, state.objects).toFixed(2)} g)</div>` : ''}
-      ${scale ? `<div>저울 표시: <b>${(scale.meta.lastReading_g ?? 0).toFixed(2)} g</b></div>` : ''}
+      <div style="font-family:var(--font-display);font-size:15px;color:#c85a12">📊 실험실 측정판 · ${qLabel}</div>
+      <div>⚖️ 저울 무게: <b>${(scale?.meta.lastReading_g ?? 0).toFixed(1)} g</b></div>
+      <div>🫧 모인 기체(CO₂): <b>${(gas?.meta.collectedGasVolume_mL ?? 0).toFixed(1)} mL</b></div>
+      ${cart ? `<div>🚗 수레 빠르기 변화: <b>${(cart.meta.accel_m_s2 ?? 0).toFixed(2)} m/s²</b></div>` : ''}
+      <small style="color:var(--muted)">전체 질량 보존: ${sysMass.toFixed(2)} g</small>
     `;
 
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
-      <button class="btn sm" id="btn-focus">선택 물체 확대</button>
-      <button class="btn sm" id="btn-cam-reset">카메라 원위치</button>
-      <button class="btn sm primary" id="btn-step">물리 10틱 실행</button>
-      <button class="btn sm" id="btn-preset-c01">C01 통합 시나리오 적용</button>
-      <button class="btn sm" id="btn-swap-mystery">시료 A/B 위치 바꾸기</button>
+      <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
+      <button class="btn sm" id="btn-cam-reset">🏠 원래 시점</button>
+      <button class="btn sm primary" id="btn-step">▶️ 실험 10단계 진행</button>
+      <button class="btn sm mint" id="btn-preset-c01">🫧 탄산 기체 예시</button>
+      <button class="btn sm" id="btn-swap-mystery">🔀 시료 A/B 바꾸기</button>
     `;
     bar.querySelector('#btn-focus')?.addEventListener('click', () => this.callbacks.onFocusSelected());
     bar.querySelector('#btn-cam-reset')?.addEventListener('click', () => this.callbacks.onResetCamera());
@@ -691,26 +721,26 @@ export class HudController {
       }
       ${mistakeBadge}
       <div class="card" id="inspector-card">
-        <h3>선택한 도구 사용하기</h3>
-        ${selected ? this.buildInspectorHtml(selected, state) : '<p style="margin:0;color:var(--muted)">3D 실험대의 도구를 클릭하거나 왼쪽 목록에서 선택해 사용해 보세요.</p>'}
+        <h3>🖐️ 선택한 도구 사용하기</h3>
+        ${selected ? this.buildInspectorHtml(selected, state) : '<p style="margin:0;color:var(--muted);font-weight:700">👆 3D 실험대 위의 도구를 톡! 눌러서 바로 실험해 보세요!</p>'}
       </div>
 
       <div class="card">
-        <h3>관찰 노트 및 수행 기록 (${state.observations.length})</h3>
+        <h3>📝 관찰 노트 (${state.observations.length})</h3>
         ${
           state.activeTaskId === '6-1-01'
             ? `<div class="inspector-row">
-                <label style="flex:1">시료 A 판정
+                <label style="flex:1;font-weight:700">시료 A 판정
                   <select id="cls-a" style="width:100%">
-                    <option value="">선택</option>
+                    <option value="">고르기</option>
                     <option value="산성">산성</option>
                     <option value="염기성">염기성</option>
                     <option value="중성">중성</option>
                   </select>
                 </label>
-                <label style="flex:1">시료 B 판정
+                <label style="flex:1;font-weight:700">시료 B 판정
                   <select id="cls-b" style="width:100%">
-                    <option value="">선택</option>
+                    <option value="">고르기</option>
                     <option value="산성">산성</option>
                     <option value="염기성">염기성</option>
                     <option value="중성">중성</option>
@@ -719,8 +749,8 @@ export class HudController {
               </div>`
             : ''
         }
-        <textarea id="obs-note" rows="3" placeholder="관찰한 색 변화, 무게, 부피, 빠르기 등 근거를 적어 주세요." style="width:100%;border:1px solid var(--border);border-radius:10px;padding:8px"></textarea>
-        <button class="btn primary" id="btn-save-obs">관찰 스냅샷 저장</button>
+        <textarea id="obs-note" rows="3" placeholder="색이 어떻게 변했나요? 무게나 기체는 어땠는지 적어 보세요!" style="width:100%;border:2px solid var(--border);border-radius:14px;padding:10px;font-size:15px"></textarea>
+        <button class="btn lg mint" id="btn-save-obs">💾 관찰 기록 저장하기</button>
         <div style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto">
           ${state.observations
             .slice(0, 6)
@@ -786,43 +816,53 @@ export class HudController {
 
     if (['beaker', 'cup', 'evaporating_dish'].includes(obj.type)) {
       specificControls = `
-        <small style="color:var(--primary)">팁: 3D 화면에서 용기를 저울·실험 수레·발열판 위로 끌어 올려놓거나, 다른 컵 위로 끌어 20 mL를 바로 부을 수 있어요.</small>
-        <div class="inspector-row">
-          <select id="add-species-sel" style="flex:1">
-            <option value="H2O">물 (20 mL)</option>
-            <option value="VINEGAR_SIM">가상 식초 · 산성 (20 mL)</option>
-            <option value="SOAP_SIM">가상 비눗물 · 염기성 (20 mL)</option>
-            <option value="RED_CABBAGE_IND">양배추 지시약 (5 mL)</option>
-            <option value="STARCH_SOL">녹말 용액 (15 mL)</option>
-            <option value="IODINE_SOL">아이오딘 용액 (3 mL)</option>
-            <option value="LIMEWATER">석회수 (20 mL)</option>
-            <option value="CUSO4_SOL">황산 구리(II) 용액 (15 mL)</option>
-            <option value="OIL">식용유 (15 mL)</option>
-            <option value="NaCl">소금 · 고체 (5 g)</option>
-            <option value="C12H22O11">설탕 · 고체 (10 g)</option>
-            <option value="SiO2">모래 · 고체 (5 g)</option>
-            <option value="BLEACH_SIM">염소계 표백제 · 안전 교육 시료 (10 mL)</option>
-          </select>
-          <button class="btn sm primary" id="btn-add-species">넣기</button>
+        <div class="step-box">
+          <div class="step-title">🧪 자주 쓰는 시료 바로 넣기</div>
+          <div class="quick-action-grid">
+            <button class="quick-chip-btn" data-quick-add="H2O">💧 물 넣기<small>+20 mL</small></button>
+            <button class="quick-chip-btn" data-quick-add="RED_CABBAGE_IND">🟣 양배추 지시약<small>+5 mL</small></button>
+            <button class="quick-chip-btn" data-quick-add="VINEGAR_SIM">🍋 식초 (산성)<small>+20 mL</small></button>
+            <button class="quick-chip-btn" data-quick-add="SOAP_SIM">🧼 비눗물 (염기성)<small>+20 mL</small></button>
+            <button class="quick-chip-btn" data-quick-add="NaCl">🧂 소금 넣기<small>+5 g</small></button>
+            <button class="quick-chip-btn" data-quick-add="OIL">🌻 식용유 넣기<small>+15 mL</small></button>
+          </div>
+          <div class="inspector-row">
+            <select id="add-species-sel" style="flex:1">
+              <option value="H2O">💧 물 (20 mL)</option>
+              <option value="VINEGAR_SIM">🍋 가상 식초 · 산성 (20 mL)</option>
+              <option value="SOAP_SIM">🧼 가상 비눗물 · 염기성 (20 mL)</option>
+              <option value="RED_CABBAGE_IND">🟣 양배추 지시약 (5 mL)</option>
+              <option value="STARCH_SOL">🥔 녹말 용액 (15 mL)</option>
+              <option value="IODINE_SOL">🟤 아이오딘 용액 (3 mL)</option>
+              <option value="LIMEWATER">🥛 석회수 (20 mL)</option>
+              <option value="CUSO4_SOL">🔵 황산 구리 용액 (15 mL)</option>
+              <option value="OIL">🌻 식용유 (15 mL)</option>
+              <option value="NaCl">🧂 소금 · 고체 (5 g)</option>
+              <option value="C12H22O11">🍬 설탕 · 고체 (10 g)</option>
+              <option value="SiO2">🏖️ 모래 · 고체 (5 g)</option>
+              <option value="BLEACH_SIM">⚠️ 염소계 표백제 · 안전 시료 (10 mL)</option>
+            </select>
+            <button class="btn sm primary" id="btn-add-species">넣기</button>
+          </div>
+        </div>
+        <div class="quick-action-grid">
+          <button class="btn sm" id="btn-stir">🥄 젓기</button>
+          <button class="btn sm" id="btn-marble">🪨 대리석 넣기</button>
+          <button class="btn sm" id="btn-evap">💨 물 증발</button>
+          <button class="btn sm ${obj.meta.isSealed ? 'active' : ''}" id="btn-seal">${obj.meta.isSealed ? '🔓 뚜껑 열기' : '🔒 뚜껑 닫기'}</button>
         </div>
         <div class="inspector-row">
           <select id="pour-target" style="flex:1">
             ${vessels.map((v) => `<option value="${v.id}">${v.label}</option>`).join('')}
           </select>
-          <button class="btn sm" id="btn-pour">20 mL 붓기</button>
+          <button class="btn sm primary" id="btn-pour">🫗 20 mL 붓기</button>
         </div>
         <div class="inspector-row">
           <select id="mount-target" style="flex:1">
             <option value="">실험대 바닥</option>
             ${mounts.map((m) => `<option value="${m.id}" ${obj.containerId === m.id ? 'selected' : ''}>${m.label} 위에 올리기</option>`).join('')}
           </select>
-          <button class="btn sm" id="btn-mount">올려놓기</button>
-        </div>
-        <div class="inspector-row">
-          <button class="btn sm" id="btn-stir">유리막대로 젓기</button>
-          <button class="btn sm" id="btn-marble">대리석 넣기</button>
-          <button class="btn sm" id="btn-evap">물 증발</button>
-          <button class="btn sm ${obj.meta.isSealed ? 'active' : ''}" id="btn-seal">${obj.meta.isSealed ? '뚜껑 열기' : '뚜껑 닫기'}</button>
+          <button class="btn sm" id="btn-mount">⬆️ 올리기</button>
         </div>
       `;
     } else if (obj.type === 'dropper') {
@@ -832,34 +872,46 @@ export class HudController {
       const filledPct = Math.min(100, Math.round((fillVol / Math.max(obj.capacity_mL, 5)) * 100));
       const statusBanner =
         fillVol > 0.05
-          ? `<div class="notice" style="background:#e8f5e9;border-color:#66bb6a;color:#1b5e20">
-              <b>✓ 스포이트 채워짐: ${contentsText}</b>
-              <div style="margin-top:4px;height:8px;background:#c8e6c9;border-radius:99px;overflow:hidden">
-                <div style="width:${Math.max(18, filledPct)}%;height:100%;background:#00897b"></div>
+          ? `<div class="notice" style="background:#e7f9f0;border-color:#20c997;color:#0b5d3f">
+              <div style="font-family:var(--font-display);font-size:17px">✅ 스포이트 채워짐! (${contentsText})</div>
+              <div style="margin-top:6px;height:12px;background:#c5f0dc;border-radius:99px;overflow:hidden">
+                <div style="width:${Math.max(22, filledPct)}%;height:100%;background:linear-gradient(90deg,#1ec894,#0ea87a)"></div>
               </div>
-              <small>이제 아래에서 컵을 고르고 [5방울 떨어뜨리기]를 누르세요!</small>
+              <small>이제 아래 <b>② 떨어뜨리기</b>에서 원하는 컵을 톡! 눌러 보세요.</small>
             </div>`
           : `<div class="notice warning">
-              <b>○ 스포이트가 비어 있어요</b>
-              <div>먼저 아래에서 시약 병이나 컵을 고르고 <b>[스포이트로 빨아들이기]</b>를 누르세요!</div>
+              <div style="font-family:var(--font-display);font-size:17px">💧 스포이트가 비어 있어요!</div>
+              <div>먼저 아래 <b>① 빨아들이기</b>에서 액체를 골라 톡! 누르세요.</div>
             </div>`;
       specificControls = `
         ${statusBanner}
         ${obj.meta.contaminationWarning ? `<div class="notice blocked">${obj.meta.contaminationWarning}</div>` : ''}
-        <div class="inspector-row">
-          <select id="dip-src" style="flex:1">
-            ${sources.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
-          </select>
-          <button class="btn sm primary" id="btn-dip">빨아들이기 (5 mL)</button>
+        <div class="step-box">
+          <div class="step-title">① 어디서 빨아들일까? (+5 mL)</div>
+          <div class="quick-action-grid">
+            ${sources
+              .slice(0, 6)
+              .map(
+                (s) =>
+                  `<button class="quick-chip-btn" data-quick-dip="${s.id}">🟣 ${s.label}<small>빨아들이기</small></button>`
+              )
+              .join('')}
+          </div>
         </div>
-        <div class="inspector-row">
-          <select id="drop-dst" style="flex:1">
-            ${targets.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
-          </select>
-          <button class="btn sm ${fillVol > 0.05 ? 'primary' : ''}" id="btn-drop">5방울 떨어뜨리기</button>
+        <div class="step-box">
+          <div class="step-title">② 어느 컵에 5방울 떨어뜨릴까?</div>
+          <div class="quick-action-grid">
+            ${targets
+              .slice(0, 6)
+              .map(
+                (t) =>
+                  `<button class="quick-chip-btn" data-quick-drop="${t.id}" style="${fillVol > 0.05 ? 'background:#eef8ff;border-color:#4ea5ff' : ''}">💧 ${t.label}<small>5방울 떨어뜨리기</small></button>`
+              )
+              .join('')}
+          </div>
         </div>
-        <button class="btn sm" id="btn-replace-dropper">새 스포이트로 교체</button>
-        <img src="/textures/dropper-guide.svg" alt="스포이트 채워짐 상태 비교 안내" style="width:100%;border-radius:10px;border:1px solid var(--border)" />
+        <button class="btn sm" id="btn-replace-dropper">✨ 새 스포이트로 바꾸기</button>
+        <img src="/textures/dropper-guide.svg" alt="스포이트 채워짐 상태 비교 안내" style="width:100%;border-radius:14px;border:2px solid var(--border)" />
       `;
     } else if (obj.type === 'funnel') {
       const sources = state.objects.filter((o) => ['beaker', 'cup'].includes(o.type));
@@ -873,63 +925,62 @@ export class HudController {
             ${receivers.map((r) => `<option value="${r.id}">${r.label}</option>`).join('')}
           </select>
         </div>
-        <button class="btn sm primary" id="btn-filter">거름종이로 걸러내기</button>
+        <button class="btn lg primary" id="btn-filter">⏳ 거름종이로 걸러내기</button>
       `;
     } else if (obj.type === 'cart') {
       specificControls = `
-        <div class="inspector-row">
-          <label style="width:100%">수레를 미는 힘: <b>${(obj.meta.netForce_N ?? 0).toFixed(1)} N</b>
-            <input type="range" id="cart-force" min="0" max="5" step="0.5" value="${obj.meta.netForce_N ?? 1}" style="width:100%" />
-          </label>
+        <div class="step-box">
+          <div class="step-title">🚗 수레를 미는 힘: <b>${(obj.meta.netForce_N ?? 0).toFixed(1)} N</b></div>
+          <input type="range" id="cart-force" min="0" max="5" step="0.5" value="${obj.meta.netForce_N ?? 1}" style="width:100%" />
+          <div style="font-weight:700">가속도: ${(obj.meta.accel_m_s2 ?? 0).toFixed(2)} m/s² · 이동 거리: ${(obj.meta.position_m ?? 0).toFixed(2)} m</div>
+          <button class="btn lg active" id="btn-push-cart-now">🚀 수레 밀어보기!</button>
         </div>
-        <div>가속도: <b>${(obj.meta.accel_m_s2 ?? 0).toFixed(2)} m/s²</b> · 이동 거리: ${(obj.meta.position_m ?? 0).toFixed(2)} m</div>
-        <button class="btn sm primary" id="btn-push-cart-now">수레 밀어보기!</button>
       `;
     } else if (obj.type === 'gas_collector') {
       const gTemp = kelvinToCelsius(obj.meta.gasTemp_K ?? obj.temp_K);
       specificControls = `
-        <div class="inspector-row">
-          <label style="width:100%">기체 온도: <b>${gTemp.toFixed(1)} ℃</b>
-            <input type="range" id="gas-temp" min="15" max="35" step="1" value="${gTemp.toFixed(0)}" style="width:100%" />
-          </label>
+        <div class="step-box">
+          <div class="step-title">🌡️ 기체 온도: <b>${gTemp.toFixed(1)} ℃</b></div>
+          <input type="range" id="gas-temp" min="15" max="35" step="1" value="${gTemp.toFixed(0)}" style="width:100%" />
+          <div style="font-weight:700">모인 기체 부피: <b>${(obj.meta.collectedGasVolume_mL ?? 0).toFixed(1)} mL</b></div>
         </div>
-        <div>포집 기체 부피: <b>${(obj.meta.collectedGasVolume_mL ?? 0).toFixed(2)} mL</b> (1기압 이상기체 모형)</div>
       `;
     } else if (obj.type === 'scale') {
       specificControls = `
-        <div>저울 표시값: <b>${(obj.meta.lastReading_g ?? 0).toFixed(2)} g</b></div>
-        <button class="btn sm primary" id="btn-zero">영점 조절 (Tare)</button>
+        <div class="step-box">
+          <div style="font-family:var(--font-display);font-size:22px;color:#1463c9">⚖️ ${(obj.meta.lastReading_g ?? 0).toFixed(2)} g</div>
+          <button class="btn lg primary" id="btn-zero">0️⃣ 영점 맞추기 (0 g)</button>
+        </div>
       `;
     } else if (obj.type === 'hotplate') {
       specificControls = `
-        <div class="inspector-row">
-          <label style="width:100%">가열 출력: <b>${(obj.meta.power_W ?? 0).toFixed(0)} W</b>
-            <input type="range" id="hp-power" min="0" max="300" step="50" value="${obj.meta.power_W ?? 0}" style="width:100%" />
-          </label>
+        <div class="step-box">
+          <div class="step-title">🔥 가열 세기: <b>${(obj.meta.power_W ?? 0).toFixed(0)} W</b></div>
+          <input type="range" id="hp-power" min="0" max="300" step="50" value="${obj.meta.power_W ?? 0}" style="width:100%" />
         </div>
       `;
     } else if (obj.type === 'thermometer') {
       const targets = state.objects.filter((o) => ['beaker', 'cup', 'evaporating_dish'].includes(o.type));
       specificControls = `
-        <div>측정 온도: <b>${tempC.toFixed(1)} ℃</b></div>
+        <div style="font-family:var(--font-display);font-size:22px;color:#d95d16">🌡️ ${tempC.toFixed(1)} ℃</div>
         <div class="inspector-row">
           <select id="probe-target" style="flex:1">
             <option value="">실내 공기</option>
             ${targets.map((t) => `<option value="${t.id}" ${obj.meta.probeTargetId === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
           </select>
-          <button class="btn sm" id="btn-probe">측정 대상 변경</button>
+          <button class="btn sm primary" id="btn-probe">재어보기</button>
         </div>
       `;
     }
 
     return `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <div><b>${obj.label}</b> <small>(${obj.id})</small></div>
-        <button class="btn sm danger" id="btn-remove-selected" style="min-height:40px">이 도구 치우기</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div style="font-family:var(--font-display);font-size:19px;color:#1f3d5c">${obj.label}</div>
+        <button class="btn sm danger" id="btn-remove-selected">🗑️ 치우기</button>
       </div>
-      <div style="font-size:12px;color:var(--muted)">
-        들어있는 물질: ${contentsText}<br/>
-        전체 무게: ${totalMass.toFixed(1)} g · 온도: ${tempC.toFixed(1)} ℃
+      <div style="font-size:14px;font-weight:700;color:var(--muted);background:#fff9eb;padding:8px 10px;border-radius:12px">
+        📦 안에 들어있는 것: ${contentsText}<br/>
+        ⚖️ 전체 무게: ${totalMass.toFixed(1)} g · 🌡️ 온도: ${tempC.toFixed(1)} ℃
       </div>
       ${indBadge}
       ${specificControls}
@@ -944,8 +995,7 @@ export class HudController {
       this.callbacks.onCommand({ action: 'remove', source: 'ui', id: obj.id });
     });
 
-    el.querySelector('#btn-add-species')?.addEventListener('click', () => {
-      const sp = (el.querySelector('#add-species-sel') as HTMLSelectElement).value;
+    const addSpeciesById = (sp: string) => {
       const defaultAmounts: Record<string, number> = {
         H2O: 20,
         VINEGAR_SIM: 20,
@@ -969,6 +1019,18 @@ export class HudController {
         amount: defaultAmounts[sp] ?? 10,
         unit: isLiquidSpecies(sp) ? 'mL' : 'g'
       });
+    };
+
+    el.querySelectorAll('[data-quick-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sp = btn.getAttribute('data-quick-add');
+        if (sp) addSpeciesById(sp);
+      });
+    });
+
+    el.querySelector('#btn-add-species')?.addEventListener('click', () => {
+      const sp = (el.querySelector('#add-species-sel') as HTMLSelectElement).value;
+      addSpeciesById(sp);
     });
 
     el.querySelector('#btn-pour')?.addEventListener('click', () => {
@@ -998,13 +1060,17 @@ export class HudController {
       this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'isSealed', value: !obj.meta.isSealed })
     );
 
-    el.querySelector('#btn-dip')?.addEventListener('click', () => {
-      const from = (el.querySelector('#dip-src') as HTMLSelectElement).value;
-      this.callbacks.onCommand({ action: 'dip_dropper', source: 'ui', id: obj.id, from, amount: 5 });
+    el.querySelectorAll('[data-quick-dip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const from = btn.getAttribute('data-quick-dip');
+        if (from) this.callbacks.onCommand({ action: 'dip_dropper', source: 'ui', id: obj.id, from, amount: 5 });
+      });
     });
-    el.querySelector('#btn-drop')?.addEventListener('click', () => {
-      const to = (el.querySelector('#drop-dst') as HTMLSelectElement).value;
-      this.callbacks.onCommand({ action: 'apply_dropper', source: 'ui', id: obj.id, to, amount: 5 });
+    el.querySelectorAll('[data-quick-drop]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const to = btn.getAttribute('data-quick-drop');
+        if (to) this.callbacks.onCommand({ action: 'apply_dropper', source: 'ui', id: obj.id, to, amount: 5 });
+      });
     });
     el.querySelector('#btn-replace-dropper')?.addEventListener('click', () =>
       this.callbacks.onCommand({ action: 'replace_dropper', source: 'ui', id: obj.id })

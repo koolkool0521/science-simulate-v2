@@ -2,6 +2,7 @@ import type { MistakeRecord } from './diagnostics.ts';
 
 export type RoomId = 'A' | 'B' | 'C' | 'D';
 export type LabMode = 'free' | 'practice' | 'assessment';
+export type GraphicsQuality = 'high' | 'standard' | 'low';
 export type Phase = 'solid' | 'liquid' | 'aqueous' | 'gas' | 'immiscible';
 
 export interface Vec3 {
