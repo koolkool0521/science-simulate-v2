@@ -56,23 +56,25 @@ export interface HudCallbacks {
   onAdventurePickFromCabinet: (tool: CarriedToolState) => void;
 }
 
-const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string }> = [
-  { type: 'beaker', label: '비커 (250mL)', emoji: '🧪' },
-  { type: 'cup', label: '관찰 컵', emoji: '🥛' },
-  { type: 'dropper', label: '스포이트', emoji: '💧' },
-  { type: 'cart', label: '실험 수레', emoji: '🚗' },
-  { type: 'scale', label: '전자저울', emoji: '⚖️' },
-  { type: 'thermometer', label: '온도계', emoji: '🌡️' },
-  { type: 'funnel', label: '거름 깔때기', emoji: '⏳' },
-  { type: 'evaporating_dish', label: '증발 접시', emoji: '🍽️' },
-  { type: 'hotplate', label: '가상 발열판', emoji: '🔥' },
-  { type: 'gas_collector', label: '기체 포집기', emoji: '🫧' },
-  { type: 'syringe', label: '가상 주사기', emoji: '💉' },
-  { type: 'color_chart', label: '지시약 색표', emoji: '🎨' },
-  { type: 'battery', label: '전지 (1.5V)', emoji: '🔋' },
-  { type: 'switch', label: '스위치', emoji: '🔘' },
-  { type: 'bulb', label: '꼬마전구', emoji: '💡' },
-  { type: 'floater', label: '진하기 뜨개', emoji: '🛟' }
+const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string; thumb?: string }> = [
+  { type: 'beaker', label: '비커 (250mL)', emoji: '🧪', thumb: '/textures/tools/beaker.jpg' },
+  { type: 'cup', label: '관찰 컵', emoji: '🥛', thumb: '/textures/tools/cup.jpg' },
+  { type: 'dropper', label: '스포이트', emoji: '💧', thumb: '/textures/tools/dropper.jpg' },
+  { type: 'cart', label: '실험 수레', emoji: '🚗', thumb: '/textures/tools/cart.jpg' },
+  { type: 'scale', label: '전자저울', emoji: '⚖️', thumb: '/textures/tools/scale.jpg' },
+  { type: 'thermometer', label: '알코올 온도계', emoji: '🌡️', thumb: '/textures/tools/thermometer.jpg' },
+  { type: 'funnel', label: '거름 깔때기', emoji: '⏳', thumb: '/textures/tools/funnel.jpg' },
+  { type: 'evaporating_dish', label: '증발 접시', emoji: '🍽️', thumb: '/textures/tools/evaporating_dish.jpg' },
+  { type: 'hotplate', label: '가열판', emoji: '🔥', thumb: '/textures/tools/hotplate.jpg' },
+  { type: 'gas_collector', label: '눈금실린더', emoji: '🫧', thumb: '/textures/tools/gas_collector.jpg' },
+  { type: 'syringe', label: '주사기', emoji: '💉', thumb: '/textures/tools/syringe.jpg' },
+  { type: 'reagent_bottle', label: '시약병', emoji: '🟣', thumb: '/textures/tools/reagent_bottle.jpg' },
+  { type: 'battery', label: '전지 끼우개', emoji: '🔋', thumb: '/textures/tools/battery.jpg' },
+  { type: 'switch', label: '스위치', emoji: '🔘', thumb: '/textures/tools/switch.jpg' },
+  { type: 'bulb', label: '전구 끼우개', emoji: '💡', thumb: '/textures/tools/bulb.jpg' },
+  { type: 'magnet', label: '막대자석', emoji: '🧲', thumb: '/textures/tools/magnet.jpg' },
+  { type: 'compass', label: '나침반', emoji: '🧭', thumb: '/textures/tools/compass.jpg' },
+  { type: 'color_chart', label: '지시약 색표', emoji: '🎨' }
 ];
 
 const ROOM_ICONS: Record<RoomId, string> = {
@@ -587,7 +589,11 @@ export class HudController {
               .filter(Boolean)
               .join(' ');
             return `<button class="${cls}" draggable="true" data-tool="${t.type}" data-label="${t.label}">
-              <span class="tool-emoji">${t.emoji}</span>
+              ${
+                t.thumb
+                  ? `<img class="tool-photo" src="${t.thumb}" alt="${t.label}" loading="lazy" />`
+                  : `<span class="tool-emoji">${t.emoji}</span>`
+              }
               <span>${t.label}</span>
               ${recommended.has(t.type) ? '<small style="color:var(--primary-dark)">⭐ 추천</small>' : ''}
             </button>`;
@@ -1351,23 +1357,25 @@ export class HudController {
         <button class="btn lg active" id="btn-close-station">✅ 목표 확인! 교실로 돌아가기</button>
       `;
     } else if (this.openStationModal === 'cabinet') {
-      const picks: Array<{ type: ApparatusType; label: string; emoji: string; hex: number }> = [
-        { type: 'dropper', label: '스포이트', emoji: '💧', hex: 0x1ec894 },
-        { type: 'cup', label: '관찰 컵', emoji: '🥛', hex: 0xff981a },
-        { type: 'beaker', label: '비커 (250mL)', emoji: '🧪', hex: 0x2589ff },
-        { type: 'scale', label: '전자저울', emoji: '⚖️', hex: 0x845ef7 },
-        { type: 'thermometer', label: '온도계', emoji: '🌡️', hex: 0xff5b5b },
-        { type: 'funnel', label: '거름 깔때기', emoji: '⏳', hex: 0x00acc1 }
+      const picks: Array<{ type: ApparatusType; label: string; thumb: string; hex: number }> = [
+        { type: 'dropper', label: '스포이트', thumb: '/textures/tools/dropper.jpg', hex: 0x1ec894 },
+        { type: 'cup', label: '관찰 컵', thumb: '/textures/tools/cup.jpg', hex: 0xff981a },
+        { type: 'beaker', label: '비커 (250mL)', thumb: '/textures/tools/beaker.jpg', hex: 0x2589ff },
+        { type: 'scale', label: '전자저울', thumb: '/textures/tools/scale.jpg', hex: 0x845ef7 },
+        { type: 'thermometer', label: '알코올 온도계', thumb: '/textures/tools/thermometer.jpg', hex: 0xff5b5b },
+        { type: 'funnel', label: '거름 깔때기', thumb: '/textures/tools/funnel.jpg', hex: 0x00acc1 },
+        { type: 'evaporating_dish', label: '증발 접시', thumb: '/textures/tools/evaporating_dish.jpg', hex: 0xf5f5f5 },
+        { type: 'syringe', label: '주사기', thumb: '/textures/tools/syringe.jpg', hex: 0x4dd0e1 }
       ];
       bodyHtml = `
-        <h2 style="margin:0;color:#1463c9">🧰 과학 도구함 · 어떤 도구를 손에 들까요?</h2>
+        <h2 style="margin:0;color:#1463c9">🧰 과학 도구함 · 실제 교과서 실험 도구를 손에 들어 보세요!</h2>
         <p style="margin:0;color:var(--muted);font-weight:700">도구를 고르면 어린이 과학자가 손에 들고 중앙 실험 책상으로 옮길 수 있어요!</p>
         <div class="quick-action-grid">
           ${picks
             .map(
               (p) =>
-                `<button class="quick-chip-btn" data-cab-pick="${p.type}" data-cab-label="${p.label}" data-cab-hex="${p.hex}" style="min-height:74px">
-                  <span style="font-size:26px">${p.emoji}</span>
+                `<button class="quick-chip-btn" data-cab-pick="${p.type}" data-cab-label="${p.label}" data-cab-hex="${p.hex}" style="min-height:106px">
+                  <img class="tool-photo" src="${p.thumb}" alt="${p.label}" />
                   <span>${p.label} 꺼내기</span>
                 </button>`
             )

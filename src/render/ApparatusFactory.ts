@@ -5,6 +5,35 @@ import type { LabObject } from '../core/types.ts';
 
 const sharedGltfLoader = new GLTFLoader();
 
+function loadScultaModel(
+  parent: THREE.Group,
+  url: string,
+  scale: number,
+  fallback?: THREE.Object3D,
+  onLoaded?: (root: THREE.Group) => void
+): void {
+  sharedGltfLoader.load(
+    url,
+    (gltf) => {
+      const m = gltf.scene;
+      // Sculta exports Z-up meters -> rotate -90 deg around X for Three.js Y-up
+      m.rotation.x = -Math.PI / 2;
+      m.scale.setScalar(scale);
+      m.traverse((ch) => {
+        if ((ch as THREE.Mesh).isMesh) {
+          ch.castShadow = true;
+          ch.receiveShadow = true;
+        }
+      });
+      if (fallback) fallback.visible = false;
+      parent.add(m);
+      onLoaded?.(m);
+    },
+    undefined,
+    () => {}
+  );
+}
+
 export interface ApparatusVisual {
   group: THREE.Group;
   update: (obj: LabObject, elapsed_s: number, lowSpec: boolean) => void;
@@ -177,23 +206,34 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       })
     );
 
+    const vesselFallback = new THREE.Group();
     const wallGeo = track(new THREE.CylinderGeometry(radius, isDish ? radius * 0.65 : radius * 0.96, height, 28, 1, true));
     const wall = new THREE.Mesh(wallGeo, glassMat);
     wall.position.y = height / 2;
     wall.castShadow = true;
-    group.add(wall);
+    vesselFallback.add(wall);
 
     const bottomGeo = track(new THREE.CylinderGeometry(isDish ? radius * 0.65 : radius * 0.96, isDish ? radius * 0.65 : radius * 0.96, 0.008, 28));
     const bottom = new THREE.Mesh(bottomGeo, glassMat);
     bottom.position.y = 0.004;
     bottom.receiveShadow = true;
-    group.add(bottom);
+    vesselFallback.add(bottom);
 
     const rimGeo = track(new THREE.TorusGeometry(radius, 0.0045, 10, 28));
     const rim = new THREE.Mesh(rimGeo, glassMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.y = height;
-    group.add(rim);
+    vesselFallback.add(rim);
+    group.add(vesselFallback);
+
+    // Upgrade seamlessly with authentic textbook Sculta 3D CAD .glb!
+    const vesselUrl = isDish
+      ? '/models/evaporating-dish.glb'
+      : isCup
+      ? '/models/observation-cup.glb'
+      : '/models/beaker-250ml.glb';
+    const vesselScale = isDish ? 1.55 : isCup ? 1.45 : 1.65;
+    loadScultaModel(group, vesselUrl, vesselScale, vesselFallback);
 
     // Liquid mesh
     const liqGeo = track(new THREE.CylinderGeometry(radius * 0.9, radius * 0.88, 1, 24));
@@ -406,24 +446,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     }
     group.add(fallbackGroup);
 
-    // Upgrade seamlessly with Sculta watertight 3D dynamics-cart.glb!
-    sharedGltfLoader.load(
-      '/models/dynamics-cart.glb',
-      (gltf) => {
-        const m = gltf.scene;
-        m.rotation.x = -Math.PI / 2;
-        m.traverse((ch) => {
-          if ((ch as THREE.Mesh).isMesh) {
-            ch.castShadow = true;
-            ch.receiveShadow = true;
-          }
-        });
-        fallbackGroup.visible = false;
-        group.add(m);
-      },
-      undefined,
-      () => {}
-    );
+    loadScultaModel(group, '/models/dynamics-cart.glb', 1.25, fallbackGroup);
 
     updateFn = (o) => {
       const dist = o.meta.position_m ?? 0;
@@ -449,17 +472,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     fallbackBody.add(pan);
     group.add(fallbackBody);
 
-    sharedGltfLoader.load(
-      '/models/digital-scale.glb',
-      (gltf) => {
-        const m = gltf.scene;
-        m.rotation.x = -Math.PI / 2;
-        fallbackBody.visible = false;
-        group.add(m);
-      },
-      undefined,
-      () => {}
-    );
+    loadScultaModel(group, '/models/digital-scale.glb', 1.32, fallbackBody);
 
     const lcdGeo = track(new THREE.PlaneGeometry(0.16, 0.045));
     const lcdMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
@@ -480,22 +493,20 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       }
     };
   } else if (obj.type === 'thermometer') {
+    const thermoFallback = new THREE.Group();
     const stemGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.24, 12));
     const stemMat = track(new THREE.MeshStandardMaterial({ color: 0xb0bec5, metalness: 0.8, roughness: 0.2 }));
     const stem = new THREE.Mesh(stemGeo, stemMat);
     stem.position.y = 0.12;
-    group.add(stem);
+    thermoFallback.add(stem);
+    group.add(thermoFallback);
 
-    const headGeo = track(new THREE.BoxGeometry(0.095, 0.055, 0.024));
-    const headMat = track(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.4 }));
-    const head = new THREE.Mesh(headGeo, headMat);
-    head.position.y = 0.25;
-    group.add(head);
+    loadScultaModel(group, '/models/alcohol-thermometer.glb', 1.25, thermoFallback);
 
-    const screenGeo = track(new THREE.PlaneGeometry(0.085, 0.042));
-    const screenMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const screenGeo = track(new THREE.PlaneGeometry(0.095, 0.045));
+    const screenMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
     const screen = new THREE.Mesh(screenGeo, screenMat);
-    screen.position.set(0, 0.25, 0.013);
+    screen.position.set(0, 0.295, 0.012);
     group.add(screen);
 
     let lastTemp = '';
@@ -510,11 +521,12 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       }
     };
   } else if (obj.type === 'gas_collector') {
+    const gcFallback = new THREE.Group();
     const standGeo = track(new THREE.BoxGeometry(0.16, 0.02, 0.16));
     const standMat = track(new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.5, metalness: 0.5 }));
     const stand = new THREE.Mesh(standGeo, standMat);
     stand.position.y = 0.01;
-    group.add(stand);
+    gcFallback.add(stand);
 
     const tubeGeo = track(new THREE.CylinderGeometry(0.042, 0.042, 0.28, 22, 1, true));
     const tubeMat = track(
@@ -522,7 +534,10 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     );
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
     tube.position.y = 0.16;
-    group.add(tube);
+    gcFallback.add(tube);
+    group.add(gcFallback);
+
+    loadScultaModel(group, '/models/gas-collector.glb', 1.32, gcFallback);
 
     // Piston / Gas indicator inside collector
     const gasGeo = track(new THREE.CylinderGeometry(0.036, 0.036, 1, 20));
@@ -558,16 +573,17 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       }
     };
   } else if (obj.type === 'funnel') {
+    const funnelFallback = new THREE.Group();
     const baseGeo = track(new THREE.BoxGeometry(0.16, 0.016, 0.16));
     const metalMat = track(new THREE.MeshStandardMaterial({ color: 0x546e7a, metalness: 0.7, roughness: 0.35 }));
     const base = new THREE.Mesh(baseGeo, metalMat);
     base.position.y = 0.008;
-    group.add(base);
+    funnelFallback.add(base);
 
     const poleGeo = track(new THREE.CylinderGeometry(0.008, 0.008, 0.36, 12));
     const pole = new THREE.Mesh(poleGeo, metalMat);
     pole.position.set(-0.06, 0.18, 0);
-    group.add(pole);
+    funnelFallback.add(pole);
 
     const coneGeo = track(new THREE.ConeGeometry(0.068, 0.11, 24, 1, true));
     const coneMat = track(
@@ -576,14 +592,10 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     const cone = new THREE.Mesh(coneGeo, coneMat);
     cone.rotation.x = Math.PI;
     cone.position.set(0.01, 0.24, 0);
-    group.add(cone);
+    funnelFallback.add(cone);
+    group.add(funnelFallback);
 
-    const paperGeo = track(new THREE.ConeGeometry(0.06, 0.095, 24, 1, true));
-    const paperMat = track(new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.9, side: THREE.DoubleSide }));
-    const paper = new THREE.Mesh(paperGeo, paperMat);
-    paper.rotation.x = Math.PI;
-    paper.position.set(0.01, 0.245, 0);
-    group.add(paper);
+    loadScultaModel(group, '/models/funnel-stand.glb', 1.28, funnelFallback);
 
     const residueGeo = track(new THREE.SphereGeometry(0.028, 12, 8));
     const residueMat = track(new THREE.MeshStandardMaterial({ color: 0xd4a96a, roughness: 0.95 }));
@@ -604,17 +616,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     body.castShadow = true;
     group.add(body);
 
-    sharedGltfLoader.load(
-      '/models/hotplate-unit.glb',
-      (gltf) => {
-        const m = gltf.scene;
-        m.rotation.x = -Math.PI / 2;
-        body.visible = false;
-        group.add(m);
-      },
-      undefined,
-      () => {}
-    );
+    loadScultaModel(group, '/models/hotplate-unit.glb', 1.15, body);
 
     const plateGeo = track(new THREE.CylinderGeometry(0.095, 0.095, 0.01, 28));
     const plateMat = track(
@@ -635,55 +637,70 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       }
     };
   } else if (obj.type === 'reagent_bottle') {
-    const bGeo = track(new THREE.CylinderGeometry(0.055, 0.055, 0.16, 22));
     const col =
       obj.meta.sampleRole === 'indicator_cabbage'
-        ? 0x6a3c9a
+        ? 0x7b2cbf
         : obj.meta.sampleRole === 'vinegar_sim'
         ? 0xd6a94b
         : 0x4aa3b8;
-    const bMat = track(new THREE.MeshPhysicalMaterial({ color: col, transparent: true, opacity: 0.72, roughness: 0.12 }));
+    const innerLiqGeo = track(new THREE.CylinderGeometry(0.044, 0.044, 0.088, 22));
+    const innerLiqMat = track(new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.85, roughness: 0.15 }));
+    const innerLiq = new THREE.Mesh(innerLiqGeo, innerLiqMat);
+    innerLiq.position.y = 0.052;
+    group.add(innerLiq);
+
+    const bottleFallback = new THREE.Group();
+    const bGeo = track(new THREE.CylinderGeometry(0.052, 0.052, 0.16, 22));
+    const bMat = track(new THREE.MeshPhysicalMaterial({ color: 0xeef8ff, transparent: true, opacity: 0.35, roughness: 0.08 }));
     const body = new THREE.Mesh(bGeo, bMat);
     body.position.y = 0.08;
-    body.castShadow = true;
-    group.add(body);
+    bottleFallback.add(body);
+    group.add(bottleFallback);
 
-    const capGeo = track(new THREE.CylinderGeometry(0.026, 0.028, 0.036, 16));
-    const capMat = track(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.5 }));
-    const cap = new THREE.Mesh(capGeo, capMat);
-    cap.position.y = 0.178;
-    group.add(cap);
+    loadScultaModel(group, '/models/reagent-bottle.glb', 1.32, bottleFallback);
   } else if (obj.type === 'dropper') {
-    // Larger, ultra-clear glass pipette with visible liquid column + live status badge!
+    // Authentic Sculta glass pipette + rubber squeeze bulb + dynamic internal liquid column & status tag!
+    const dropperFallback = new THREE.Group();
     const tubeGeo = track(new THREE.CylinderGeometry(0.013, 0.006, 0.17, 16));
     const tubeMat = track(
       new THREE.MeshPhysicalMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.42, roughness: 0.08 })
     );
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
     tube.position.y = 0.085;
-    group.add(tube);
+    dropperFallback.add(tube);
 
     const bulbGeo = track(new THREE.SphereGeometry(0.024, 16, 14));
     const bulbMat = track(new THREE.MeshStandardMaterial({ color: 0xe64a19, roughness: 0.55 }));
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
     bulb.scale.set(1, 1.45, 1);
     bulb.position.y = 0.195;
-    group.add(bulb);
+    dropperFallback.add(bulb);
+    group.add(dropperFallback);
+
+    let scultaBulbMat: THREE.MeshStandardMaterial | null = null;
+    loadScultaModel(group, '/models/pipette-dropper.glb', 1.15, dropperFallback, (root) => {
+      root.traverse((ch) => {
+        const mesh = ch as THREE.Mesh;
+        if (mesh.isMesh && mesh.material && (mesh.material as THREE.MeshStandardMaterial).name?.includes('rubber')) {
+          scultaBulbMat = mesh.material as THREE.MeshStandardMaterial;
+        }
+      });
+    });
 
     // Dynamic internal liquid column visibly fills glass stem when dropper draws liquid!
-    const fillGeo = track(new THREE.CylinderGeometry(0.010, 0.005, 0.11, 14));
+    const fillGeo = track(new THREE.CylinderGeometry(0.0072, 0.0038, 0.11, 14));
     const fillMat = track(
       new THREE.MeshStandardMaterial({ color: 0x7b4ba6, emissive: 0x38155a, emissiveIntensity: 0.35, roughness: 0.2 })
     );
     const fillCol = new THREE.Mesh(fillGeo, fillMat);
-    fillCol.position.y = 0.065;
+    fillCol.position.y = 0.075;
     group.add(fillCol);
 
     // Floating crisp status tag right above dropper: "채워짐 5.0mL" vs "비어 있음"
     const tagGeo = track(new THREE.PlaneGeometry(0.18, 0.055));
     const tagMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide }));
     const tag = new THREE.Mesh(tagGeo, tagMat);
-    tag.position.set(0, 0.275, 0);
+    tag.position.set(0, 0.30, 0);
     group.add(tag);
 
     let lastTagText = '';
@@ -694,10 +711,12 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       if (hasLiq) {
         const frac = Math.min(1, Math.max(0.25, vol / 6));
         fillCol.scale.set(1, frac, 1);
-        fillCol.position.y = 0.015 + (0.11 * frac) / 2;
+        fillCol.position.y = 0.025 + (0.11 * frac) / 2;
         fillMat.color.setHex(getLiquidHex(o));
       }
-      bulbMat.color.setHex(o.meta.contaminationWarning ? 0xff1744 : hasLiq ? 0x00897b : 0xe64a19);
+      const nextBulbHex = o.meta.contaminationWarning ? 0xff1744 : hasLiq ? 0x00897b : 0xe64a19;
+      bulbMat.color.setHex(nextBulbHex);
+      if (scultaBulbMat) scultaBulbMat.color.setHex(nextBulbHex);
 
       const nextText = o.meta.contaminationWarning
         ? '오염됨! 교체'
@@ -731,25 +750,38 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     board.castShadow = true;
     group.add(board);
   } else if (obj.type === 'bulb') {
+    const bulbFallback = new THREE.Group();
     const baseGeo = track(new THREE.CylinderGeometry(0.04, 0.045, 0.03, 18));
     const baseMat = track(new THREE.MeshStandardMaterial({ color: 0x37474f, metalness: 0.6, roughness: 0.4 }));
     const base = new THREE.Mesh(baseGeo, baseMat);
     base.position.y = 0.015;
-    group.add(base);
+    bulbFallback.add(base);
+    group.add(bulbFallback);
 
-    const glassGeo = track(new THREE.SphereGeometry(0.042, 18, 18));
-    const glassMat = track(
-      new THREE.MeshStandardMaterial({ color: 0xfff9c4, emissive: 0xffd54f, emissiveIntensity: 0, transparent: true, opacity: 0.8 })
+    const glowGeo = track(new THREE.SphereGeometry(0.034, 18, 18));
+    const glowMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xfff9c4, emissive: 0xffd54f, emissiveIntensity: 0, transparent: true, opacity: 0.55 })
     );
-    const bulb = new THREE.Mesh(glassGeo, glassMat);
-    bulb.position.y = 0.068;
-    group.add(bulb);
+    const glow = new THREE.Mesh(glowGeo, glowMat);
+    glow.position.y = 0.102;
+    group.add(glow);
+
+    loadScultaModel(group, '/models/bulb-socket.glb', 1.6, bulbFallback);
 
     updateFn = (o) => {
-      glassMat.emissiveIntensity = (o.meta.brightness ?? 0) * 2.2;
+      glowMat.emissiveIntensity = (o.meta.brightness ?? 0) * 2.5;
+      glow.visible = (o.meta.brightness ?? 0) > 0.05;
     };
   } else {
-    // Generic high-craft laboratory apparatus block for battery, switch, syringe, magnet, compass, etc.
+    // Load authentic Sculta textbook 3D CAD .glb for battery, switch, syringe, magnet, compass!
+    const glbMap: Partial<Record<LabObject['type'], { url: string; scale: number }>> = {
+      battery: { url: '/models/battery-holder.glb', scale: 1.65 },
+      switch: { url: '/models/knife-switch.glb', scale: 1.60 },
+      syringe: { url: '/models/lab-syringe.glb', scale: 1.30 },
+      magnet: { url: '/models/bar-magnet.glb', scale: 1.65 },
+      compass: { url: '/models/lab-compass.glb', scale: 1.90 }
+    };
+    const mapped = glbMap[obj.type];
     const colorMap: Partial<Record<LabObject['type'], number>> = {
       battery: 0x2e7d32,
       switch: 0x1565c0,
@@ -761,12 +793,13 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       floater: 0xff7043,
       marble_dish: 0xd7ccc8
     };
+    const fallbackBox = new THREE.Group();
     const boxGeo = track(new THREE.BoxGeometry(0.14, 0.07, 0.12));
     const boxMat = track(new THREE.MeshStandardMaterial({ color: colorMap[obj.type] ?? 0x546e7a, roughness: 0.4, metalness: 0.25 }));
     const mesh = new THREE.Mesh(boxGeo, boxMat);
     mesh.position.y = 0.035;
     mesh.castShadow = true;
-    group.add(mesh);
+    fallbackBox.add(mesh);
 
     const tagGeo = track(new THREE.PlaneGeometry(0.13, 0.045));
     const tagTex = track(makeCanvasLabelTexture([obj.label.slice(0, 8)], '#ffffff', '#102e38', 180, 72));
@@ -774,7 +807,12 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     const tag = new THREE.Mesh(tagGeo, tagMat);
     tag.position.set(0, 0.072, 0);
     tag.rotation.x = -Math.PI / 2;
-    group.add(tag);
+    fallbackBox.add(tag);
+    group.add(fallbackBox);
+
+    if (mapped) {
+      loadScultaModel(group, mapped.url, mapped.scale, fallbackBox);
+    }
   }
 
   return {
