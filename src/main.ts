@@ -369,6 +369,22 @@ const hud = new HudController(appRoot, {
   onOpenPortal: (tab) => {
     portalModal.open(tab);
     portalModal.render(hud.getPortalModalRoot());
+  },
+  onSetExploreMode: (explore) => {
+    sceneA.setExploreMode(explore);
+    hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+    refreshAll(false);
+  },
+  onAdventureDpad: (x, y) => {
+    sceneA.setAdventureDpad(x, y);
+  },
+  onAdventureInteract: () => {
+    sceneA.triggerAdventureInteract();
+  },
+  onAdventurePickFromCabinet: (tool) => {
+    sceneA.pickUpAdventureTool(tool);
+    hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+    refreshAll(false);
   }
 });
 
@@ -456,6 +472,38 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
       pose: { position: worldPos, rotation: { x: 0, y: 0, z: 0 } }
     });
     refreshAll();
+  },
+  onAdventureStateChanged: (snap) => {
+    hud.setAdventureSnapshot(snap);
+    refreshAll(false);
+  },
+  onAdventureStationInteract: (station) => {
+    if (station.kind === 'chalkboard' || station.kind === 'cabinet' || station.kind === 'observation_desk') {
+      hud.openWebStationModal(station.kind);
+      refreshAll(false);
+    } else if (station.kind === 'workbench') {
+      const carried = sceneA.consumeCarriedAdventureTool();
+      if (carried) {
+        engineA.execute({
+          action: 'spawn',
+          source: 'ui',
+          apparatusType: carried.type,
+          count: 1,
+          label: carried.labelKo
+        });
+      }
+      sceneA.setExploreMode(false);
+      hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+      refreshAll();
+    } else if (station.kind === 'cart_track') {
+      sceneA.setExploreMode(false);
+      selectedObjectId = 'cart-1';
+      hud.setSelectedId('cart-1');
+      sceneA.setSelectedObject('cart-1');
+      sceneA.focusSelected();
+      hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+      refreshAll(false);
+    }
   }
 });
 
@@ -494,6 +542,14 @@ sceneD.setGraphicsQuality('high');
 
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (activeRoomTab === 'A' && sceneA.isExploreMode()) {
+    const k = e.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'e', ' '].includes(k)) {
+      e.preventDefault();
+      sceneA.setAdventureKey(k, true);
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     if (activeRoomTab === 'C') engineC.undo();
@@ -514,6 +570,12 @@ window.addEventListener('keydown', (e) => {
     else if (activeRoomTab === 'B') sceneB.resetCamera();
     else if (activeRoomTab === 'D') sceneD.resetCamera();
     else sceneA.resetCamera();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (activeRoomTab === 'A') {
+    sceneA.setAdventureKey(e.key.toLowerCase(), false);
   }
 });
 

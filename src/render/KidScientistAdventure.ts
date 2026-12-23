@@ -1,0 +1,501 @@
+import * as THREE from 'three';
+import type { ApparatusType } from '../core/types.ts';
+
+export type WebStationKind = 'chalkboard' | 'cabinet' | 'workbench' | 'cart_track' | 'observation_desk';
+
+export interface WebStationInfo {
+  kind: WebStationKind;
+  titleKo: string;
+  promptKo: string;
+  pos: THREE.Vector3;
+  radius: number;
+  colorHex: number;
+}
+
+export interface CarriedToolState {
+  type: ApparatusType;
+  labelKo: string;
+  colorHex: number;
+}
+
+export interface AdventureStateSnapshot {
+  exploreMode: boolean;
+  nearbyStation: WebStationInfo | null;
+  carried: CarriedToolState | null;
+}
+
+function makeSignSprite(text: string, bg = '#2589ff'): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 360;
+  c.height = 76;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 348, 64, 18);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 28px "Jua", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 180, 39);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  sp.scale.set(0.95, 0.21, 1);
+  return sp;
+}
+
+/**
+ * Playable 3D Elementary Kid Scientist & 5 Interactive Classroom Stations
+ * for Three.js Room A — works identically across High, Standard, and Low-Spec modes!
+ */
+export class KidScientistAdventure {
+  private scene: THREE.Scene;
+  private root = new THREE.Group();
+  private avatarRoot = new THREE.Group();
+  private bodyPivot = new THREE.Group();
+  private leftArm!: THREE.Mesh;
+  private rightArm!: THREE.Mesh;
+  private leftLeg!: THREE.Mesh;
+  private rightLeg!: THREE.Mesh;
+  private carryAnchor = new THREE.Group();
+  private carriedMesh: THREE.Object3D | null = null;
+  private walkRing: THREE.Mesh;
+
+  private floorY = -0.92;
+  private exploreMode = true;
+  private carried: CarriedToolState | null = null;
+  private nearbyStation: WebStationInfo | null = null;
+  private clickTarget: THREE.Vector3 | null = null;
+  private keys = new Set<string>();
+  private dpadDir = new THREE.Vector2(0, 0);
+  private walkCycle = 0;
+
+  private stations: Array<WebStationInfo & { ring: THREE.Mesh; orb: THREE.Mesh; orbBaseY: number }> = [];
+  private onStateChanged: (snap: AdventureStateSnapshot) => void;
+  private onInteract: (station: WebStationInfo) => void;
+
+  constructor(
+    scene: THREE.Scene,
+    onStateChanged: (snap: AdventureStateSnapshot) => void,
+    onInteract: (station: WebStationInfo) => void
+  ) {
+    this.scene = scene;
+    this.onStateChanged = onStateChanged;
+    this.onInteract = onInteract;
+    this.scene.add(this.root);
+
+    // Destination ring on classroom floor
+    this.walkRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.14, 0.22, 24),
+      new THREE.MeshBasicMaterial({ color: 0x1ec894, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    );
+    this.walkRing.rotation.x = -Math.PI / 2;
+    this.walkRing.position.y = this.floorY + 0.015;
+    this.walkRing.visible = false;
+    this.root.add(this.walkRing);
+
+    this.buildKidAvatar();
+    this.buildStations();
+    this.resetPlayerPosition();
+  }
+
+  private buildKidAvatar(): void {
+    this.avatarRoot.position.set(0.05, this.floorY, 1.55);
+    this.avatarRoot.rotation.y = Math.PI;
+    this.root.add(this.avatarRoot);
+    this.avatarRoot.add(this.bodyPivot);
+
+    // White science lab coat torso
+    const coat = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.18, 0.34, 8, 14),
+      new THREE.MeshStandardMaterial({ color: 0xf9fbff, roughness: 0.45 })
+    );
+    coat.position.y = 0.56;
+    coat.castShadow = true;
+    this.bodyPivot.add(coat);
+
+    // Cute orange backpack
+    const pack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.28, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0xff922b, roughness: 0.45 })
+    );
+    pack.position.set(0, 0.58, -0.17);
+    pack.castShadow = true;
+    this.bodyPivot.add(pack);
+
+    // Head
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 16, 14),
+      new THREE.MeshStandardMaterial({ color: 0xffdcc0, roughness: 0.45 })
+    );
+    head.position.y = 1.02;
+    head.castShadow = true;
+    this.bodyPivot.add(head);
+
+    // Hair cap
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.20, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.6 })
+    );
+    hair.position.set(0, 1.06, -0.02);
+    this.bodyPivot.add(hair);
+
+    // Bright teal science goggles on forehead
+    const goggles = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.085, 0.09),
+      new THREE.MeshStandardMaterial({
+        color: 0x22c3e8,
+        roughness: 0.15,
+        metalness: 0.25,
+        emissive: 0x0b6b88,
+        emissiveIntensity: 0.35
+      })
+    );
+    goggles.position.set(0, 1.11, 0.16);
+    this.bodyPivot.add(goggles);
+
+    // Limbs
+    const armGeo = new THREE.CapsuleGeometry(0.055, 0.20, 6, 10);
+    const armMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.5 });
+    this.leftArm = new THREE.Mesh(armGeo, armMat);
+    this.leftArm.position.set(-0.24, 0.58, 0);
+    this.rightArm = new THREE.Mesh(armGeo, armMat);
+    this.rightArm.position.set(0.24, 0.58, 0);
+    this.bodyPivot.add(this.leftArm, this.rightArm);
+
+    const legGeo = new THREE.CapsuleGeometry(0.062, 0.18, 6, 10);
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x2c4a73, roughness: 0.65 });
+    this.leftLeg = new THREE.Mesh(legGeo, legMat);
+    this.leftLeg.position.set(-0.09, 0.20, 0);
+    this.rightLeg = new THREE.Mesh(legGeo, legMat);
+    this.rightLeg.position.set(0.09, 0.20, 0);
+    this.bodyPivot.add(this.leftLeg, this.rightLeg);
+
+    // Floating name badge above kid
+    const badge = makeSignSprite('어린이 과학자', '#ff8c19');
+    badge.position.set(0, 1.48, 0);
+    badge.scale.set(0.72, 0.16, 1);
+    this.bodyPivot.add(badge);
+
+    // Carry anchor in front of hands
+    this.carryAnchor.position.set(0, 0.62, 0.32);
+    this.bodyPivot.add(this.carryAnchor);
+  }
+
+  private buildStations(): void {
+    // Classroom Green Chalkboard mounted prominently on back wall
+    const chalkFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.35, 1.18, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0xc9935b, roughness: 0.55 })
+    );
+    chalkFrame.position.set(-0.35, 1.15, -2.30);
+    this.root.add(chalkFrame);
+
+    const defs: Array<WebStationInfo & { signBg: string; signY: number }> = [
+      {
+        kind: 'chalkboard',
+        titleKo: '칠판 (학습 목표)',
+        promptKo: '📋 칠판에서 오늘의 학습 목표 보기!',
+        pos: new THREE.Vector3(-0.35, this.floorY, -1.68),
+        radius: 1.15,
+        colorHex: 0x1ec894,
+        signBg: '#0f8c66',
+        signY: 1.75
+      },
+      {
+        kind: 'cabinet',
+        titleKo: '과학 도구함',
+        promptKo: '🧰 도구함에서 실험 도구 꺼내기!',
+        pos: new THREE.Vector3(-1.72, this.floorY, -1.45),
+        radius: 1.15,
+        colorHex: 0x2589ff,
+        signBg: '#196bd4',
+        signY: 1.65
+      },
+      {
+        kind: 'workbench',
+        titleKo: '중앙 실험 책상',
+        promptKo: '🔬 실험 책상에서 실험 시작하기!',
+        pos: new THREE.Vector3(0.05, this.floorY, 1.05),
+        radius: 1.25,
+        colorHex: 0xff922b,
+        signBg: '#e07200',
+        signY: 1.48
+      },
+      {
+        kind: 'cart_track',
+        titleKo: '실험 수레 트랙',
+        promptKo: '🚗 실험 수레 힘·빠르기 실험하기!',
+        pos: new THREE.Vector3(-1.45, this.floorY, 0.92),
+        radius: 1.05,
+        colorHex: 0x00acc1,
+        signBg: '#00838f',
+        signY: 1.42
+      },
+      {
+        kind: 'observation_desk',
+        titleKo: '관찰 기록대 · 세척대',
+        promptKo: '📝 관찰 기록 작성 & 스포이트 세척!',
+        pos: new THREE.Vector3(2.12, this.floorY, -1.35),
+        radius: 1.20,
+        colorHex: 0x845ef7,
+        signBg: '#6741d9',
+        signY: 1.60
+      }
+    ];
+
+    for (const d of defs) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.44, 28),
+        new THREE.MeshBasicMaterial({ color: d.colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(d.pos.x, this.floorY + 0.016, d.pos.z);
+      this.root.add(ring);
+
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 14, 12),
+        new THREE.MeshStandardMaterial({
+          color: d.colorHex,
+          emissive: d.colorHex,
+          emissiveIntensity: 0.95,
+          roughness: 0.2
+        })
+      );
+      const orbBaseY = this.floorY + d.signY - 0.25;
+      orb.position.set(d.pos.x, orbBaseY, d.pos.z);
+      this.root.add(orb);
+
+      const sign = makeSignSprite(d.titleKo, d.signBg);
+      sign.position.set(d.pos.x, this.floorY + d.signY, d.pos.z);
+      this.root.add(sign);
+
+      this.stations.push({ ...d, ring, orb, orbBaseY });
+    }
+  }
+
+  setExploreMode(explore: boolean): void {
+    this.exploreMode = explore;
+    this.avatarRoot.visible = explore;
+    if (!explore) {
+      this.clickTarget = null;
+      this.walkRing.visible = false;
+      this.dpadDir.set(0, 0);
+      this.keys.clear();
+    }
+    this.notify();
+  }
+
+  isExploreMode(): boolean {
+    return this.exploreMode;
+  }
+
+  setKey(key: string, pressed: boolean): void {
+    const k = key.toLowerCase();
+    if (pressed) {
+      this.keys.add(k);
+      if (this.exploreMode && (k === 'e' || k === ' ')) {
+        this.triggerInteract();
+      }
+    } else {
+      this.keys.delete(k);
+    }
+  }
+
+  setDpad(x: number, y: number): void {
+    this.dpadDir.set(x, y);
+    if (x !== 0 || y !== 0) {
+      this.clickTarget = null;
+      this.walkRing.visible = false;
+    }
+  }
+
+  walkToFloorPoint(pt: THREE.Vector3): void {
+    if (!this.exploreMode) return;
+    const clampedX = Math.max(-2.75, Math.min(2.75, pt.x));
+    const clampedZ = Math.max(-1.85, Math.min(2.15, pt.z));
+    this.clickTarget = new THREE.Vector3(clampedX, this.floorY, clampedZ);
+    this.walkRing.position.set(clampedX, this.floorY + 0.018, clampedZ);
+    this.walkRing.visible = true;
+  }
+
+  pickUpTool(tool: CarriedToolState): void {
+    this.clearCarriedTool();
+    this.carried = tool;
+    const geo =
+      tool.type === 'dropper'
+        ? new THREE.CapsuleGeometry(0.035, 0.16, 6, 10)
+        : new THREE.CylinderGeometry(0.08, 0.08, 0.16, 14);
+    this.carriedMesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ color: tool.colorHex, roughness: 0.25, metalness: 0.1 })
+    );
+    this.carryAnchor.add(this.carriedMesh);
+    this.notify();
+  }
+
+  consumeCarriedTool(): CarriedToolState | null {
+    const c = this.carried;
+    this.clearCarriedTool();
+    this.notify();
+    return c;
+  }
+
+  clearCarriedTool(): void {
+    this.carried = null;
+    if (this.carriedMesh) {
+      this.carryAnchor.remove(this.carriedMesh);
+      this.carriedMesh = null;
+    }
+  }
+
+  triggerInteract(): void {
+    if (!this.exploreMode || !this.nearbyStation) return;
+    this.onInteract(this.nearbyStation);
+  }
+
+  resetPlayerPosition(): void {
+    this.avatarRoot.position.set(0.05, this.floorY, 1.55);
+    this.avatarRoot.rotation.y = Math.PI;
+    this.clickTarget = null;
+    this.walkRing.visible = false;
+    this.checkNearbyStation();
+  }
+
+  getPlayerPosition(): THREE.Vector3 {
+    return this.avatarRoot.position.clone();
+  }
+
+  getSnapshot(): AdventureStateSnapshot {
+    return {
+      exploreMode: this.exploreMode,
+      nearbyStation: this.nearbyStation,
+      carried: this.carried
+    };
+  }
+
+  update(dt: number, elapsed: number, camera: THREE.PerspectiveCamera, controlsTarget: THREE.Vector3): void {
+    // Animate station beacons
+    for (const s of this.stations) {
+      const active = this.nearbyStation?.kind === s.kind;
+      s.orb.position.y = s.orbBaseY + Math.sin(elapsed * (active ? 5.5 : 2.6)) * 0.06;
+      const sc = active ? 1.35 : 1.0;
+      s.orb.scale.setScalar(sc);
+      (s.ring.material as THREE.MeshBasicMaterial).opacity = active ? 0.98 : 0.55;
+    }
+
+    if (!this.exploreMode) return;
+
+    // Combine keyboard + touch D-pad
+    let dx = this.dpadDir.x;
+    let dz = -this.dpadDir.y;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    if (this.keys.has('w') || this.keys.has('arrowup')) dz -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) dz += 1;
+
+    const move = new THREE.Vector3(dx, 0, dz);
+    if (move.lengthSq() > 0.01) {
+      move.normalize();
+      this.clickTarget = null;
+      this.walkRing.visible = false;
+    } else if (this.clickTarget) {
+      const toT = new THREE.Vector3(
+        this.clickTarget.x - this.avatarRoot.position.x,
+        0,
+        this.clickTarget.z - this.avatarRoot.position.z
+      );
+      if (toT.length() < 0.14) {
+        this.clickTarget = null;
+        this.walkRing.visible = false;
+      } else {
+        move.copy(toT.normalize());
+      }
+    }
+
+    if (move.lengthSq() > 0.001) {
+      const speed = 2.65;
+      let nx = Math.max(-2.75, Math.min(2.75, this.avatarRoot.position.x + move.x * speed * dt));
+      let nz = Math.max(-1.85, Math.min(2.15, this.avatarRoot.position.z + move.z * speed * dt));
+
+      // Keep kid smoothly outside the center workbench legs footprint (x in [-1.82, 1.92], z in [-0.78, 0.88])
+      if (nx > -1.82 && nx < 1.92 && nz > -0.78 && nz < 0.88) {
+        const distLeft = Math.abs(nx - -1.82);
+        const distRight = Math.abs(1.92 - nx);
+        const distBack = Math.abs(nz - -0.78);
+        const distFront = Math.abs(0.88 - nz);
+        const m = Math.min(distLeft, distRight, distBack, distFront);
+        if (m === distFront) nz = 0.88;
+        else if (m === distBack) nz = -0.78;
+        else if (m === distLeft) nx = -1.82;
+        else nx = 1.92;
+      }
+
+      this.avatarRoot.position.set(nx, this.floorY, nz);
+      const targetYaw = Math.atan2(move.x, move.z);
+      let diff = targetYaw - this.avatarRoot.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.avatarRoot.rotation.y += diff * Math.min(1, dt * 11);
+
+      this.walkCycle += dt * 11;
+      const swing = Math.sin(this.walkCycle) * 0.52;
+      this.bodyPivot.position.y = Math.abs(Math.sin(this.walkCycle)) * 0.055;
+      this.leftLeg.rotation.x = swing;
+      this.rightLeg.rotation.x = -swing;
+      if (this.carried) {
+        this.leftArm.rotation.x = -0.95;
+        this.rightArm.rotation.x = -0.95;
+      } else {
+        this.leftArm.rotation.x = -swing * 0.7;
+        this.rightArm.rotation.x = swing * 0.7;
+      }
+    } else {
+      this.bodyPivot.position.y = Math.sin(elapsed * 2.4) * 0.014;
+      this.leftLeg.rotation.x = 0;
+      this.rightLeg.rotation.x = 0;
+      const armRot = this.carried ? -0.95 : 0;
+      this.leftArm.rotation.x = armRot;
+      this.rightArm.rotation.x = armRot;
+    }
+
+    // Smooth third-person classroom adventure camera following the Kid Scientist!
+    const p = this.avatarRoot.position;
+    const desiredCamPos = new THREE.Vector3(p.x * 0.65, 1.85, p.z + 2.55);
+    const desiredLook = new THREE.Vector3(p.x * 0.8, 0.05, p.z - 0.35);
+    camera.position.lerp(desiredCamPos, Math.min(1, dt * 5.5));
+    controlsTarget.lerp(desiredLook, Math.min(1, dt * 6.5));
+    camera.lookAt(controlsTarget);
+
+    this.checkNearbyStation();
+  }
+
+  private checkNearbyStation(): void {
+    const p = this.avatarRoot.position;
+    let best: WebStationInfo | null = null;
+    let bestDist = Infinity;
+    for (const s of this.stations) {
+      const d = Math.hypot(p.x - s.pos.x, p.z - s.pos.z);
+      if (d <= s.radius && d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    if (best?.kind !== this.nearbyStation?.kind) {
+      this.nearbyStation = best;
+      this.notify();
+    }
+  }
+
+  private notify(): void {
+    this.onStateChanged(this.getSnapshot());
+  }
+
+  dispose(): void {
+    this.scene.remove(this.root);
+  }
+}

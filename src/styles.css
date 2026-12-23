@@ -175,10 +175,15 @@ textarea {
 }
 
 .btn.grape {
-  background: linear-gradient(180deg, #9d7bff 0%, #7c54f5 100%);
-  color: #ffffff;
-  border-color: #6741d9;
-  border-bottom: 5px solid var(--grape-dark);
+  background: linear-gradient(180deg, #9d7bff 0%, #7c54f5 100%) !important;
+  color: #ffffff !important;
+  border-color: #6741d9 !important;
+  border-bottom: 5px solid var(--grape-dark) !important;
+}
+
+.btn.grape:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ad8eff 0%, #8a64ff 100%) !important;
+  color: #ffffff !important;
 }
 
 .btn.danger {
@@ -776,6 +781,73 @@ textarea {
   background: #1b2836;
 }
 
+/* ==================== KID SCIENTIST ADVENTURE OVERLAY (ALL MODES) ==================== */
+.adv-mode-pill {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  display: flex;
+  gap: 6px;
+  z-index: 8;
+}
+
+.adv-dpad {
+  position: absolute;
+  left: 14px;
+  bottom: 72px;
+  width: 158px;
+  height: 158px;
+  z-index: 8;
+  user-select: none;
+}
+
+.adv-dpad button {
+  position: absolute;
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+  border: 2px solid #dfd0b5;
+  border-bottom: 4px solid #c5b08a;
+  background: rgba(255, 253, 245, 0.94);
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.adv-dpad button:active {
+  transform: translateY(2px);
+  background: #ffe8bd;
+}
+
+.adv-interact-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 74px;
+  transform: translateX(-50%);
+  z-index: 9;
+  min-height: 62px;
+  padding: 12px 26px;
+  font-size: 19px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(230, 115, 0, 0.42);
+}
+
+.adv-carry-pill {
+  position: absolute;
+  right: 12px;
+  bottom: 74px;
+  background: rgba(255, 253, 245, 0.95);
+  border: 2px solid #e6d3b1;
+  border-radius: 16px;
+  padding: 8px 14px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--ink);
+  box-shadow: 0 4px 12px rgba(90, 68, 30, 0.12);
+  z-index: 8;
+}
+
 @media (max-width: 820px) {
   .astro-ground-strip {
     grid-template-columns: 1fr;
@@ -819,6 +891,73 @@ textarea {
   width: 100%;
   border: none;
   background: #1b2836;
+}
+
+/* ==================== KID SCIENTIST ADVENTURE OVERLAY (ALL MODES) ==================== */
+.adv-mode-pill {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  display: flex;
+  gap: 6px;
+  z-index: 8;
+}
+
+.adv-dpad {
+  position: absolute;
+  left: 14px;
+  bottom: 72px;
+  width: 158px;
+  height: 158px;
+  z-index: 8;
+  user-select: none;
+}
+
+.adv-dpad button {
+  position: absolute;
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+  border: 2px solid #dfd0b5;
+  border-bottom: 4px solid #c5b08a;
+  background: rgba(255, 253, 245, 0.94);
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.adv-dpad button:active {
+  transform: translateY(2px);
+  background: #ffe8bd;
+}
+
+.adv-interact-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 74px;
+  transform: translateX(-50%);
+  z-index: 9;
+  min-height: 62px;
+  padding: 12px 26px;
+  font-size: 19px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(230, 115, 0, 0.42);
+}
+
+.adv-carry-pill {
+  position: absolute;
+  right: 12px;
+  bottom: 74px;
+  background: rgba(255, 253, 245, 0.95);
+  border: 2px solid #e6d3b1;
+  border-radius: 16px;
+  padding: 8px 14px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--ink);
+  box-shadow: 0 4px 12px rgba(90, 68, 30, 0.12);
+  z-index: 8;
 }
 
 @media (max-width: 820px) {

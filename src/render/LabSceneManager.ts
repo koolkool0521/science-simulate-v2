@@ -4,6 +4,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
+import {
+  type AdventureStateSnapshot,
+  type CarriedToolState,
+  KidScientistAdventure,
+  type WebStationInfo
+} from './KidScientistAdventure.ts';
 
 export interface SceneInteractionCallbacks {
   onSelectObject: (id: string | null) => void;
@@ -11,6 +17,8 @@ export interface SceneInteractionCallbacks {
   onDropMount?: (childId: string, parentId: string) => void;
   onDropPour?: (fromId: string, toId: string) => void;
   onTapBenchPlace: (worldPos: { x: number; y: number; z: number }) => void;
+  onAdventureStateChanged?: (snap: AdventureStateSnapshot) => void;
+  onAdventureStationInteract?: (station: WebStationInfo) => void;
 }
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.55, 2.05);
@@ -27,6 +35,7 @@ export class LabSceneManager {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.92);
   private draggingId: string | null = null;
   private selectedId: string | null = null;
   private tapPlaceArmed = false;
@@ -40,6 +49,7 @@ export class LabSceneManager {
   private callbacks: SceneInteractionCallbacks;
   private resizeObserver: ResizeObserver;
   private animator: ActionAnimator;
+  private adventure: KidScientistAdventure;
 
   constructor(container: HTMLElement, callbacks: SceneInteractionCallbacks) {
     this.container = container;
@@ -79,6 +89,12 @@ export class LabSceneManager {
     this.animator = new ActionAnimator(this.scene);
 
     this.buildBrightScienceRoom();
+    this.adventure = new KidScientistAdventure(
+      this.scene,
+      (snap) => this.callbacks.onAdventureStateChanged?.(snap),
+      (station) => this.callbacks.onAdventureStationInteract?.(station)
+    );
+    this.controls.enabled = false; // Starts in Kid Scientist Explore Mode!
     this.initHighQualityEnv();
     this.setGraphicsQuality('high');
     this.bindPointerEvents();
@@ -282,8 +298,47 @@ export class LabSceneManager {
     pmrem.dispose();
   }
 
+  setExploreMode(explore: boolean): void {
+    this.adventure.setExploreMode(explore);
+    this.controls.enabled = !explore;
+    if (!explore) {
+      this.resetCamera();
+    }
+  }
+
+  isExploreMode(): boolean {
+    return this.adventure.isExploreMode();
+  }
+
+  setAdventureKey(key: string, pressed: boolean): void {
+    this.adventure.setKey(key, pressed);
+  }
+
+  setAdventureDpad(x: number, y: number): void {
+    this.adventure.setDpad(x, y);
+  }
+
+  pickUpAdventureTool(tool: CarriedToolState): void {
+    this.adventure.pickUpTool(tool);
+  }
+
+  consumeCarriedAdventureTool(): CarriedToolState | null {
+    return this.adventure.consumeCarriedTool();
+  }
+
+  triggerAdventureInteract(): void {
+    this.adventure.triggerInteract();
+  }
+
+  getAdventureSnapshot(): AdventureStateSnapshot {
+    return this.adventure.getSnapshot();
+  }
+
   setTapPlaceArmed(armed: boolean): void {
     this.tapPlaceArmed = armed;
+    if (armed && this.adventure.isExploreMode()) {
+      this.setExploreMode(false);
+    }
     this.renderer.domElement.style.cursor = armed ? 'crosshair' : 'default';
   }
 
@@ -462,6 +517,16 @@ export class LabSceneManager {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       this.updatePointerFromEvent(e);
 
+      // In Kid Scientist Explore Mode: clicking/tapping the classroom floor walks the kid there!
+      if (this.adventure.isExploreMode()) {
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const floorPt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.floorPlane, floorPt)) {
+          this.adventure.walkToFloorPoint(floorPt);
+        }
+        return;
+      }
+
       if (this.tapPlaceArmed) {
         this.raycaster.setFromCamera(this.pointer, this.camera);
         const pt = new THREE.Vector3();
@@ -566,7 +631,10 @@ export class LabSceneManager {
     this.timer.update();
     const dt = this.timer.getDelta();
     const elapsed = this.timer.getElapsed();
-    this.controls.update();
+    if (!this.adventure.isExploreMode()) {
+      this.controls.update();
+    }
+    this.adventure.update(dt, elapsed, this.camera, this.controls.target);
 
     this.animator.update(dt, (id) => this.visuals.get(id)?.group);
 
@@ -595,6 +663,7 @@ export class LabSceneManager {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.adventure.dispose();
     this.animator.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();

@@ -23,6 +23,7 @@ import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState }
 import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
+import type { AdventureStateSnapshot, CarriedToolState, WebStationKind } from '../render/KidScientistAdventure.ts';
 import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
 import { renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
@@ -49,6 +50,10 @@ export interface HudCallbacks {
   onExportWeatherToD: () => void;
   onImportWeatherIntoD: () => void;
   onOpenPortal: (tab?: 'teacher' | 'student') => void;
+  onSetExploreMode: (explore: boolean) => void;
+  onAdventureDpad: (x: number, y: number) => void;
+  onAdventureInteract: () => void;
+  onAdventurePickFromCabinet: (tool: CarriedToolState) => void;
 }
 
 const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string }> = [
@@ -87,6 +92,8 @@ export class HudController {
   private astroGroundStrip!: HTMLElement;
   private currentRoomTab: RoomId = 'A';
   private unityHqOpen = false;
+  private adventureSnap: AdventureStateSnapshot = { exploreMode: true, nearbyStation: null, carried: null };
+  private openStationModal: WebStationKind | null = null;
   private selectedId: string | null = null;
   private armedTool: ApparatusType | null = null;
   private armedToolLabel: string | null = null;
@@ -147,6 +154,14 @@ export class HudController {
     this.currentRoomTab = roomId;
   }
 
+  setAdventureSnapshot(snap: AdventureStateSnapshot): void {
+    this.adventureSnap = snap;
+  }
+
+  openWebStationModal(kind: WebStationKind | null): void {
+    this.openStationModal = kind;
+  }
+
   private syncUnityStageVisibility(): void {
     const stage = this.root.querySelector('#unity-hq-stage') as HTMLElement | null;
     const iframe = this.root.querySelector('#unity-hq-iframe') as HTMLIFrameElement | null;
@@ -183,6 +198,7 @@ export class HudController {
               <div id="canvas-host-b" style="position:absolute;inset:0;display:none"></div>
               <div id="canvas-host-d" style="position:absolute;inset:0;display:none"></div>
               <div id="tap-place-banner-slot"></div>
+              <div id="adventure-overlay-slot"></div>
               <div class="telemetry-pill" id="telemetry-pill"></div>
               <div class="viewport-overlay-bar" id="viewport-bar"></div>
               <div id="planned-overlay"></div>
@@ -209,6 +225,7 @@ export class HudController {
           </section>
         </main>
         <div id="modal-root"></div>
+        <div id="station-modal-root"></div>
         <div id="failure-modal-root"></div>
         <div id="portal-modal-root"></div>
       </div>
@@ -325,6 +342,7 @@ export class HudController {
       this.renderRightPanel(stateA);
     }
     this.renderTeacherModal(stateA, stateC, stateB, stateD);
+    this.renderStationModal(stateA);
     this.renderFailureModal(stateA.activeFailure);
   }
 
@@ -689,6 +707,63 @@ export class HudController {
       bannerSlot.innerHTML = this.armedTool
         ? `<div class="tap-place-banner">👆 <b>${this.armedToolLabel ?? '도구'}</b> 놓을 곳을 실험대에서 톡! 누르세요</div>`
         : '';
+    }
+
+    const advSlot = this.root.querySelector('#adventure-overlay-slot');
+    if (advSlot) {
+      if (this.currentRoomTab !== 'A') {
+        advSlot.innerHTML = '';
+      } else {
+        const exp = this.adventureSnap.exploreMode;
+        const near = this.adventureSnap.nearbyStation;
+        const carry = this.adventureSnap.carried;
+        const promptText =
+          near?.kind === 'workbench' && carry
+            ? `[E] 📦 ${carry.labelKo} 내려놓고 실험 시작!`
+            : near
+            ? `[E] ${near.promptKo}`
+            : '';
+
+        advSlot.innerHTML = `
+          <div class="adv-mode-pill">
+            <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 교실 탐험 (캐릭터 조종)</button>
+            <button class="btn sm ${!exp ? 'primary' : ''}" id="btn-adv-bench">🔬 실험 책상 집중</button>
+          </div>
+          ${
+            exp
+              ? `<div class="adv-dpad" id="adv-dpad">
+                  <button data-dx="0" data-dy="1" style="left:54px;top:0">앞</button>
+                  <button data-dx="0" data-dy="-1" style="left:54px;top:106px">뒤</button>
+                  <button data-dx="-1" data-dy="0" style="left:0;top:53px">왼</button>
+                  <button data-dx="1" data-dy="0" style="left:108px;top:53px">오른</button>
+                </div>
+                <div class="adv-carry-pill">🎒 손에 든 도구: <b>${carry ? carry.labelKo : '없음'}</b></div>
+                ${
+                  near
+                    ? `<button class="btn active adv-interact-prompt" id="btn-adv-interact">${promptText}</button>`
+                    : ''
+                }`
+              : ''
+          }
+        `;
+
+        advSlot.querySelector('#btn-adv-explore')?.addEventListener('click', () => this.callbacks.onSetExploreMode(true));
+        advSlot.querySelector('#btn-adv-bench')?.addEventListener('click', () => this.callbacks.onSetExploreMode(false));
+        advSlot.querySelector('#btn-adv-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
+        advSlot.querySelectorAll('#adv-dpad button').forEach((b) => {
+          const dx = Number(b.getAttribute('data-dx'));
+          const dy = Number(b.getAttribute('data-dy'));
+          const start = (ev: Event) => {
+            ev.preventDefault();
+            this.callbacks.onAdventureDpad(dx, dy);
+          };
+          const stop = () => this.callbacks.onAdventureDpad(0, 0);
+          b.addEventListener('pointerdown', start);
+          b.addEventListener('pointerup', stop);
+          b.addEventListener('pointerleave', stop);
+          b.addEventListener('pointercancel', stop);
+        });
+      }
     }
 
     const pill = this.root.querySelector('#telemetry-pill')!;
@@ -1248,6 +1323,94 @@ export class HudController {
       a.download = `science-simulate-${review.taskId}.json`;
       a.click();
       URL.revokeObjectURL(url);
+    });
+  }
+
+  private renderStationModal(stateA: RoomState): void {
+    const root = this.root.querySelector('#station-modal-root');
+    if (!root) return;
+    if (!this.openStationModal || this.currentRoomTab !== 'A') {
+      root.innerHTML = '';
+      return;
+    }
+
+    const activeView = toStudentTaskView(stateA.activeTaskId);
+    let bodyHtml = '';
+
+    if (this.openStationModal === 'chalkboard') {
+      bodyHtml = `
+        <div style="background:#1c5942;color:#fff;padding:20px;border-radius:18px;border:5px solid #c9935b">
+          <h2 style="margin:0 0 8px;color:#ffe97d">📋 오늘의 과학 탐구 목표 (칠판)</h2>
+          <div style="font-size:20px;font-family:var(--font-display);margin-bottom:12px">${activeView.id} · ${activeView.question}</div>
+          <div style="font-size:15px;line-height:1.7;background:rgba(0,0,0,0.18);padding:12px 14px;border-radius:12px">
+            1. 왼쪽 파란색 <b>🧰 과학 도구함</b>에서 필요한 도구를 손에 들어 보세요!<br/>
+            2. 가운데 <b>🔬 중앙 실험 책상</b>으로 가져가 내려놓고 실험을 진행하세요!<br/>
+            3. 오른쪽 뒤 <b>📝 관찰 기록대</b>에서 관찰한 결과를 기록하고 마무리하세요!
+          </div>
+        </div>
+        <button class="btn lg active" id="btn-close-station">✅ 목표 확인! 교실로 돌아가기</button>
+      `;
+    } else if (this.openStationModal === 'cabinet') {
+      const picks: Array<{ type: ApparatusType; label: string; emoji: string; hex: number }> = [
+        { type: 'dropper', label: '스포이트', emoji: '💧', hex: 0x1ec894 },
+        { type: 'cup', label: '관찰 컵', emoji: '🥛', hex: 0xff981a },
+        { type: 'beaker', label: '비커 (250mL)', emoji: '🧪', hex: 0x2589ff },
+        { type: 'scale', label: '전자저울', emoji: '⚖️', hex: 0x845ef7 },
+        { type: 'thermometer', label: '온도계', emoji: '🌡️', hex: 0xff5b5b },
+        { type: 'funnel', label: '거름 깔때기', emoji: '⏳', hex: 0x00acc1 }
+      ];
+      bodyHtml = `
+        <h2 style="margin:0;color:#1463c9">🧰 과학 도구함 · 어떤 도구를 손에 들까요?</h2>
+        <p style="margin:0;color:var(--muted);font-weight:700">도구를 고르면 어린이 과학자가 손에 들고 중앙 실험 책상으로 옮길 수 있어요!</p>
+        <div class="quick-action-grid">
+          ${picks
+            .map(
+              (p) =>
+                `<button class="quick-chip-btn" data-cab-pick="${p.type}" data-cab-label="${p.label}" data-cab-hex="${p.hex}" style="min-height:74px">
+                  <span style="font-size:26px">${p.emoji}</span>
+                  <span>${p.label} 꺼내기</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+        <button class="btn sm" id="btn-close-station">닫기</button>
+      `;
+    } else if (this.openStationModal === 'observation_desk') {
+      bodyHtml = `
+        <h2 style="margin:0;color:#6741d9">📝 관찰 기록대 · 세척대</h2>
+        <p style="margin:0;color:var(--muted);font-weight:700">실험 책상에서 관찰한 결과를 바로 기록하거나 오염된 스포이트를 새것으로 교체할 수 있어요!</p>
+        <textarea id="station-obs-note" rows="3" placeholder="예: 시료 A는 양배추 지시약을 넣으니 붉은색(산성), 시료 B는 청록색(염기성)으로 변했어요!" style="width:100%;border:2px solid var(--border);border-radius:14px;padding:10px;font-size:16px"></textarea>
+        <div class="quick-action-grid">
+          <button class="btn lg mint" id="btn-station-save-obs">💾 관찰 기록 저장</button>
+          <button class="btn lg primary" id="btn-station-wash">🫧 스포이트 세척·교체</button>
+        </div>
+        <button class="btn sm" id="btn-close-station">교실로 돌아가기</button>
+      `;
+    }
+
+    root.innerHTML = `<div class="modal-backdrop"><div class="modal-panel" style="max-width:660px">${bodyHtml}</div></div>`;
+
+    root.querySelector('#btn-close-station')?.addEventListener('click', () => {
+      this.openStationModal = null;
+      this.renderStationModal(stateA);
+    });
+    root.querySelectorAll('[data-cab-pick]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const type = b.getAttribute('data-cab-pick') as ApparatusType;
+        const labelKo = b.getAttribute('data-cab-label') || type;
+        const colorHex = Number(b.getAttribute('data-cab-hex') || 0x2589ff);
+        this.openStationModal = null;
+        this.callbacks.onAdventurePickFromCabinet({ type, labelKo, colorHex });
+      });
+    });
+    root.querySelector('#btn-station-save-obs')?.addEventListener('click', () => {
+      const note = (root.querySelector('#station-obs-note') as HTMLTextAreaElement)?.value || '관찰 기록대에서 결과를 제출했습니다.';
+      this.openStationModal = null;
+      this.callbacks.onCommand({ action: 'record_observation', source: 'ui', note });
+    });
+    root.querySelector('#btn-station-wash')?.addEventListener('click', () => {
+      this.openStationModal = null;
+      this.callbacks.onCommand({ action: 'replace_dropper', source: 'ui', id: 'dropper-1' });
     });
   }
 
