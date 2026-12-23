@@ -355,8 +355,7 @@ export class AstronomySceneManager {
       '/models/orrery-base.glb',
       (gltf) => {
         const model = gltf.scene;
-        // Sculta uses Z-up, Three.js uses Y-up -> rotate -90° around X
-        model.rotation.x = -Math.PI / 2;
+        // Sculta exports glTF 2.0 Y-up meters (min.y === 0)
         model.position.set(0, -0.82, 0);
         this.scene.add(model);
       },

@@ -10,19 +10,27 @@ function loadScultaModel(
   url: string,
   scale: number,
   fallback?: THREE.Object3D,
-  onLoaded?: (root: THREE.Group) => void
+  onLoaded?: (root: THREE.Group) => void,
+  yawRad = 0
 ): void {
   sharedGltfLoader.load(
     url,
     (gltf) => {
       const m = gltf.scene;
-      // Sculta exports Z-up meters -> rotate -90 deg around X for Three.js Y-up
-      m.rotation.x = -Math.PI / 2;
+      // Sculta exports glTF 2.0 standard Y-up meters (min.y === 0) — keep upright!
+      m.rotation.set(0, yawRad, 0);
       m.scale.setScalar(scale);
       m.traverse((ch) => {
         if ((ch as THREE.Mesh).isMesh) {
-          ch.castShadow = true;
-          ch.receiveShadow = true;
+          const mesh = ch as THREE.Mesh;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat && mat.transparent) {
+              mat.depthWrite = false;
+            }
+          }
         }
       });
       if (fallback) fallback.visible = false;
@@ -233,10 +241,12 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       ? '/models/observation-cup.glb'
       : '/models/beaker-250ml.glb';
     const vesselScale = isDish ? 1.55 : isCup ? 1.45 : 1.65;
-    loadScultaModel(group, vesselUrl, vesselScale, vesselFallback);
+    const vesselYaw = isDish ? -Math.PI * 0.25 : isCup ? 0 : -Math.PI * 0.35;
+    loadScultaModel(group, vesselUrl, vesselScale, vesselFallback, undefined, vesselYaw);
 
-    // Liquid mesh
-    const liqGeo = track(new THREE.CylinderGeometry(radius * 0.9, radius * 0.88, 1, 24));
+    // Liquid mesh (sized snugly inside Sculta inner glass walls)
+    const innerR = isDish ? 0.074 : isCup ? 0.055 : 0.068;
+    const liqGeo = track(new THREE.CylinderGeometry(innerR, innerR * 0.96, 1, 24));
     const liqMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x7ccce5,
@@ -251,7 +261,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     group.add(liquidMesh);
 
     // Oil immiscible top layer
-    const oilGeo = track(new THREE.CylinderGeometry(radius * 0.9, radius * 0.9, 1, 24));
+    const oilGeo = track(new THREE.CylinderGeometry(innerR, innerR, 1, 24));
     const oilMat = track(
       new THREE.MeshStandardMaterial({ color: 0xf4c842, transparent: true, opacity: 0.84, roughness: 0.15 })
     );
@@ -260,7 +270,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     group.add(oilMesh);
 
     // Solid sediment / salt crystals at bottom
-    const sedGeo = track(new THREE.CylinderGeometry(radius * 0.82, radius * 0.84, 0.018, 20));
+    const sedGeo = track(new THREE.CylinderGeometry(innerR * 0.92, innerR * 0.94, 0.018, 20));
     const sedMat = track(new THREE.MeshStandardMaterial({ color: 0xd6b078, roughness: 0.92 }));
     const sedimentMesh = new THREE.Mesh(sedGeo, sedMat);
     sedimentMesh.position.y = 0.015;
@@ -472,13 +482,13 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     fallbackBody.add(pan);
     group.add(fallbackBody);
 
-    loadScultaModel(group, '/models/digital-scale.glb', 1.32, fallbackBody);
+    loadScultaModel(group, '/models/digital-scale.glb', 1.32, fallbackBody, undefined, Math.PI);
 
-    const lcdGeo = track(new THREE.PlaneGeometry(0.16, 0.045));
+    const lcdGeo = track(new THREE.PlaneGeometry(0.115, 0.032));
     const lcdMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
     const lcd = new THREE.Mesh(lcdGeo, lcdMat);
-    lcd.position.set(0, 0.068, 0.094);
-    lcd.rotation.x = -Math.PI / 3.2;
+    lcd.position.set(0, 0.051, 0.095);
+    lcd.rotation.x = -Math.PI / 2.2;
     group.add(lcd);
 
     let lastText = '';
@@ -501,7 +511,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     thermoFallback.add(stem);
     group.add(thermoFallback);
 
-    loadScultaModel(group, '/models/alcohol-thermometer.glb', 1.25, thermoFallback);
+    loadScultaModel(group, '/models/alcohol-thermometer.glb', 1.25, thermoFallback, undefined, Math.PI);
 
     const screenGeo = track(new THREE.PlaneGeometry(0.095, 0.045));
     const screenMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
@@ -537,10 +547,10 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     gcFallback.add(tube);
     group.add(gcFallback);
 
-    loadScultaModel(group, '/models/gas-collector.glb', 1.32, gcFallback);
+    loadScultaModel(group, '/models/gas-collector.glb', 1.32, gcFallback, undefined, -Math.PI / 2);
 
     // Piston / Gas indicator inside collector
-    const gasGeo = track(new THREE.CylinderGeometry(0.036, 0.036, 1, 20));
+    const gasGeo = track(new THREE.CylinderGeometry(0.023, 0.023, 1, 20));
     const gasMat = track(new THREE.MeshStandardMaterial({ color: 0x4dd0e1, transparent: true, opacity: 0.55, roughness: 0.2 }));
     const gasFill = new THREE.Mesh(gasGeo, gasMat);
     gasFill.visible = false;
@@ -601,7 +611,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     const residueMat = track(new THREE.MeshStandardMaterial({ color: 0xd4a96a, roughness: 0.95 }));
     const residue = new THREE.Mesh(residueGeo, residueMat);
     residue.scale.set(1, 0.55, 1);
-    residue.position.set(0.01, 0.23, 0);
+    residue.position.set(-0.01, 0.238, 0);
     residue.visible = false;
     group.add(residue);
 
@@ -616,22 +626,24 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     body.castShadow = true;
     group.add(body);
 
-    loadScultaModel(group, '/models/hotplate-unit.glb', 1.15, body);
+    loadScultaModel(group, '/models/hotplate-unit.glb', 1.15, body, undefined, Math.PI);
 
-    const plateGeo = track(new THREE.CylinderGeometry(0.095, 0.095, 0.01, 28));
+    const plateGeo = track(new THREE.CylinderGeometry(0.082, 0.082, 0.004, 28));
     const plateMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x37474f, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0x37474f, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.45, transparent: true, opacity: 0.0 })
     );
     const plate = new THREE.Mesh(plateGeo, plateMat);
-    plate.position.set(0, 0.064, -0.015);
+    plate.position.set(0, 0.105, -0.012);
     group.add(plate);
 
     updateFn = (o) => {
       const p = o.meta.power_W ?? 0;
       if (p > 0) {
+        plateMat.opacity = 0.72;
         plateMat.emissive.setHex(0xff5722);
-        plateMat.emissiveIntensity = Math.min(1.2, 0.25 + p / 250);
+        plateMat.emissiveIntensity = Math.min(1.4, 0.4 + p / 220);
       } else {
+        plateMat.opacity = 0.0;
         plateMat.emissive.setHex(0x000000);
         plateMat.emissiveIntensity = 0;
       }
@@ -774,12 +786,12 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     };
   } else {
     // Load authentic Sculta textbook 3D CAD .glb for battery, switch, syringe, magnet, compass!
-    const glbMap: Partial<Record<LabObject['type'], { url: string; scale: number }>> = {
-      battery: { url: '/models/battery-holder.glb', scale: 1.65 },
-      switch: { url: '/models/knife-switch.glb', scale: 1.60 },
-      syringe: { url: '/models/lab-syringe.glb', scale: 1.30 },
-      magnet: { url: '/models/bar-magnet.glb', scale: 1.65 },
-      compass: { url: '/models/lab-compass.glb', scale: 1.90 }
+    const glbMap: Partial<Record<LabObject['type'], { url: string; scale: number; yaw?: number }>> = {
+      battery: { url: '/models/battery-holder.glb', scale: 1.65, yaw: 0 },
+      switch: { url: '/models/knife-switch.glb', scale: 1.60, yaw: 0 },
+      syringe: { url: '/models/lab-syringe.glb', scale: 1.30, yaw: -Math.PI / 2 },
+      magnet: { url: '/models/bar-magnet.glb', scale: 1.65, yaw: 0 },
+      compass: { url: '/models/lab-compass.glb', scale: 1.90, yaw: 0 }
     };
     const mapped = glbMap[obj.type];
     const colorMap: Partial<Record<LabObject['type'], number>> = {
@@ -811,7 +823,7 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     group.add(fallbackBox);
 
     if (mapped) {
-      loadScultaModel(group, mapped.url, mapped.scale, fallbackBox);
+      loadScultaModel(group, mapped.url, mapped.scale, fallbackBox, undefined, mapped.yaw ?? 0);
     }
   }
 

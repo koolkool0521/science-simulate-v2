@@ -127,7 +127,7 @@ export class EarthSceneManager {
       '/models/earth-frame.glb',
       (gltf) => {
         const m = gltf.scene;
-        m.rotation.x = -Math.PI / 2;
+        // Sculta exports glTF 2.0 Y-up meters (min.y === 0)
         m.position.set(-0.35, -0.18, 0);
         this.terrainGroup.add(m);
       },

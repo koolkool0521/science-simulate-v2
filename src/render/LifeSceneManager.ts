@@ -306,8 +306,9 @@ export class LifeSceneManager {
       '/models/microscope-stand.glb',
       (gltf) => {
         const m = gltf.scene;
-        m.rotation.x = -Math.PI / 2;
-        m.scale.setScalar(1.45);
+        // Sculta exports glTF 2.0 Y-up meters (min.y === 0); orient 3/4 side-front toward student
+        m.rotation.set(0, Math.PI * 0.72, 0);
+        m.scale.setScalar(2.15);
         m.position.set(-0.65, 0, 0);
         this.microGroup.add(m);
       },
