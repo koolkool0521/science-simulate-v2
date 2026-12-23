@@ -86,6 +86,7 @@ export class HudController {
   private canvasHostD!: HTMLElement;
   private astroGroundStrip!: HTMLElement;
   private currentRoomTab: RoomId = 'A';
+  private unityHqOpen = false;
   private selectedId: string | null = null;
   private armedTool: ApparatusType | null = null;
   private armedToolLabel: string | null = null;
@@ -146,6 +147,20 @@ export class HudController {
     this.currentRoomTab = roomId;
   }
 
+  private syncUnityStageVisibility(): void {
+    const stage = this.root.querySelector('#unity-hq-stage') as HTMLElement | null;
+    const iframe = this.root.querySelector('#unity-hq-iframe') as HTMLIFrameElement | null;
+    if (!stage || !iframe) return;
+    if (this.unityHqOpen) {
+      stage.style.display = 'flex';
+      if (!iframe.getAttribute('src')) {
+        iframe.setAttribute('src', '/unity-hq/index.html');
+      }
+    } else {
+      stage.style.display = 'none';
+    }
+  }
+
   private mountSkeleton(): void {
     this.root.innerHTML = `
       <div class="app-shell">
@@ -179,6 +194,19 @@ export class HudController {
             </div>
           </section>
           <aside class="sidebar right" id="right-panel"></aside>
+          <section class="unity-hq-stage" id="unity-hq-stage" style="display:none">
+            <div class="unity-hq-toolbar">
+              <div>
+                <div class="unity-hq-toolbar-title">🎮 Unity 6 고품질 모드 · 어린이 과학자 3D 탐험실</div>
+                <small style="color:#5c4c7a;font-weight:700">WASD/방향키 또는 바닥 클릭으로 이동 · 칠판·도구함·실험 책상·수레 트랙·관찰 기록대 앞에서 [E] 또는 큰 버튼 클릭!</small>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn sm grape" id="btn-unity-fullscreen">🖥️ 전체 화면</button>
+                <button class="btn sm primary" id="btn-unity-back">🧪 기본 과학실로 돌아가기</button>
+              </div>
+            </div>
+            <iframe id="unity-hq-iframe" class="unity-hq-frame" title="Unity 6 고품질 어린이 과학자 탐험실" allow="fullscreen"></iframe>
+          </section>
         </main>
         <div id="modal-root"></div>
         <div id="failure-modal-root"></div>
@@ -190,6 +218,17 @@ export class HudController {
     this.canvasHostB = this.root.querySelector('#canvas-host-b') as HTMLElement;
     this.canvasHostD = this.root.querySelector('#canvas-host-d') as HTMLElement;
     this.astroGroundStrip = this.root.querySelector('#astro-ground-strip') as HTMLElement;
+
+    this.root.querySelector('#btn-unity-back')?.addEventListener('click', () => {
+      this.unityHqOpen = false;
+      this.syncUnityStageVisibility();
+      this.callbacks.onSwitchRoomTab(this.currentRoomTab);
+    });
+
+    this.root.querySelector('#btn-unity-fullscreen')?.addEventListener('click', () => {
+      const iframe = this.root.querySelector('#unity-hq-iframe') as HTMLIFrameElement | null;
+      iframe?.requestFullscreen?.();
+    });
 
     // Support drag-and-drop from tool cabinet onto the 3D Lab A canvas!
     this.canvasHostA.addEventListener('dragover', (e) => e.preventDefault());
@@ -300,19 +339,30 @@ export class HudController {
     const activeMode = tab === 'C' ? stateC.mode : tab === 'B' ? stateB.mode : tab === 'D' ? stateD.mode : stateA.mode;
     const tabsEl = this.root.querySelector('#room-tabs')!;
     const roomOrder: RoomId[] = ['A', 'C', 'B', 'D'];
-    tabsEl.innerHTML = roomOrder
-      .map((rid) => {
-        const meta = ROOM_META[rid];
-        const active = this.currentRoomTab === rid ? 'active' : '';
-        return `<button class="btn room-tab-btn ${active}" data-room="${rid}">${ROOM_ICONS[rid]} ${meta.name}</button>`;
-      })
-      .join('');
-    tabsEl.querySelectorAll('button').forEach((btn) => {
+    tabsEl.innerHTML =
+      roomOrder
+        .map((rid) => {
+          const meta = ROOM_META[rid];
+          const active = !this.unityHqOpen && this.currentRoomTab === rid ? 'active' : '';
+          return `<button class="btn room-tab-btn ${active}" data-room="${rid}">${ROOM_ICONS[rid]} ${meta.name}</button>`;
+        })
+        .join('') +
+      `<button class="btn room-tab-btn ${this.unityHqOpen ? 'grape' : ''}" id="btn-unity-hq-tab">🎮 고품질 모드 (Unity)</button>`;
+
+    tabsEl.querySelectorAll('[data-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rid = btn.getAttribute('data-room') as RoomId;
+        this.unityHqOpen = false;
+        this.syncUnityStageVisibility();
         this.currentRoomTab = rid;
         this.callbacks.onSwitchRoomTab(rid);
       });
+    });
+
+    tabsEl.querySelector('#btn-unity-hq-tab')?.addEventListener('click', () => {
+      this.unityHqOpen = true;
+      this.syncUnityStageVisibility();
+      this.renderTopBar(stateA, stateC, stateB, stateD, canUndo);
     });
 
     const actionsEl = this.root.querySelector('#top-actions')!;

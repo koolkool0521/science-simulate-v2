@@ -1,0 +1,14 @@
+{
+  "maxMembers": 16,
+  "maxAssignments": 32,
+  "maxConcurrency": 3,
+  "specialistRecursion": false,
+  "mandatoryGates": [
+    "feature-approval",
+    "architecture-approval",
+    "implementation-plan-approval",
+    "sensitive-operation-approval",
+    "critical-high-security-stop",
+    "release-approval"
+  ]
+}

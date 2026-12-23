@@ -1,0 +1,18 @@
+{
+  "precedence": ["approved-requirement", "configured-stack", "detected-signal", "ask-user"],
+  "exclusiveGroups": ["frontend-framework", "backend-framework", "mobile-framework", "primary-database", "cloud-provider"],
+  "profiles": [
+    { "id": "react", "primary": "react-expert" },
+    { "id": "nextjs", "primary": "nextjs-expert" },
+    { "id": "angular", "primary": "angular-expert" },
+    { "id": "vue", "primary": "vue-expert" },
+    { "id": "svelte", "primary": "svelte-expert" },
+    { "id": "nestjs", "primary": "nestjs-expert" },
+    { "id": "fastapi", "primary": "fastapi-expert" },
+    { "id": "django", "primary": "django-expert" },
+    { "id": "react-native", "primary": "react-native-expert" },
+    { "id": "flutter", "primary": "flutter-expert" },
+    { "id": "swiftui", "primary": "swiftui-expert" },
+    { "id": "android-kotlin", "primary": "android-kotlin-expert" }
+  ]
+}

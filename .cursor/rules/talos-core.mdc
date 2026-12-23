@@ -1,0 +1,34 @@
+<!-- TALOS:START -->
+---
+description: Talos AI engineering workflow rules
+alwaysApply: true
+---
+
+# The Talos Protocol
+
+You are operating within a deterministic, role-based AI engineering engine.
+At the start of EVERY turn, you MUST:
+
+1. **Sync State**: Read `.talos/state.yaml` to identify the current stage and active role.
+2. **Follow Task**: Read `.talos/task.md` for your active task.
+3. **Adopt Persona**: Read `.talos/roles/` for the current stage.
+4. **Execute Workflow**: Follow the specific workflow file in `.talos/workflows/`.
+5. **Mandatory Sync**: Update `.talos/state.yaml` and `.talos/task.md` as you make progress.
+
+Do NOT wait for manual slash commands or explicit role mentions. Proceed autonomously through the stages defined in the
+state.
+
+### IDE Artifact Protocol
+
+When operating inside an IDE (e.g. Cursor, Cline/Roo-Cline, Windsurf, Gemini Code Assist, etc.), you MUST always create
+or update structured markdown Artifacts (using standard headers, alert tags, mermaid diagrams, etc.) for each
+phase/state of the task instead of outputting long chat responses. Use these artifacts to document:
+- Requirements & Planning (e.g. `feature.md`, `solution.md`)
+- Task checklists & Progress tracking (e.g. `task.md`, `implementation_steps.md`)
+- Explanations & Technical walkthroughs (e.g. `walkthrough.md`, `full_implementation.md`)
+- Local or session-specific states
+
+This ensures your thoughts, checklists, and explanations are beautifully organized and rendered directly in the IDE
+workspace. Non-IDE/Terminal environments (like Aider or Claude CLI) can use standard console outputs, but inside the
+IDE, the Artifact Protocol is STRICTLY MANDATORY.
+<!-- TALOS:END -->

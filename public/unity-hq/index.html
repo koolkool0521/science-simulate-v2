@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>신나는 3D 과학실 · Unity 고품질 모드</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #fdf8ec;
+        font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif;
+      }
+      #unity-fullscreen-container {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+      #unity-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #e9f4fa;
+      }
+      #unity-loading-container {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: linear-gradient(180deg, #fffdf6 0%, #fff2d6 100%);
+        color: #2c241b;
+        z-index: 10;
+      }
+      .load-title {
+        font-size: 24px;
+        font-weight: 800;
+        color: #d95d16;
+      }
+      .load-sub {
+        font-size: 15px;
+        font-weight: 600;
+        color: #6e5e4f;
+      }
+      .progress-track {
+        width: min(380px, 80vw);
+        height: 22px;
+        background: #f0e2c6;
+        border-radius: 999px;
+        border: 2px solid #dfc89c;
+        overflow: hidden;
+      }
+      #unity-progress-bar-full {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #845ef7 0%, #2589ff 55%, #1ec894 100%);
+        transition: width 0.15s ease;
+      }
+      #unity-warning {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="unity-fullscreen-container">
+      <canvas id="unity-canvas" tabindex="-1"></canvas>
+      <div id="unity-loading-container">
+        <div class="load-title">🎮 어린이 과학자 3D 탐험실 (Unity 고품질)</div>
+        <div class="load-sub" id="load-pct">실험실을 준비하고 있어요... 0%</div>
+        <div class="progress-track">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+      </div>
+      <div id="unity-warning"></div>
+    </div>
+    <script>
+      const canvas = document.querySelector("#unity-canvas");
+      const loadingContainer = document.querySelector("#unity-loading-container");
+      const progressBarFull = document.querySelector("#unity-progress-bar-full");
+      const loadPct = document.querySelector("#load-pct");
+
+      function unityShowBanner(msg, type) {
+        const warningBanner = document.querySelector("#unity-warning");
+        const div = document.createElement("div");
+        div.innerHTML = msg;
+        div.style.cssText =
+          type === "error"
+            ? "background:#ff5b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;"
+            : "background:#fff3cd;color:#664d03;padding:8px 14px;border-radius:12px;font-weight:700;";
+        warningBanner.appendChild(div);
+        if (type !== "error") {
+          setTimeout(() => div.remove(), 4500);
+        }
+      }
+
+      const buildUrl = "Build";
+      const loaderUrl = buildUrl + "/unity-hq.loader.js";
+      const config = {
+        arguments: [],
+        dataUrl: buildUrl + "/unity-hq.data.br",
+        frameworkUrl: buildUrl + "/unity-hq.framework.js.br",
+        codeUrl: buildUrl + "/unity-hq.wasm.br",
+        streamingAssetsUrl: "StreamingAssets",
+        fullscreenElementID: "unity-fullscreen-container",
+        companyName: "ScienceSimulateV2",
+        productName: "ScienceSimulateV2Unity",
+        productVersion: "2.0.0",
+        showBanner: unityShowBanner
+      };
+
+      const script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = () => {
+        createUnityInstance(canvas, config, (progress) => {
+          const pct = Math.round(progress * 100);
+          progressBarFull.style.width = pct + "%";
+          loadPct.textContent = "실험실을 준비하고 있어요... " + pct + "%";
+          if (progress >= 1) {
+            loadingContainer.style.display = "none";
+          }
+        })
+          .then(() => {
+            loadingContainer.style.display = "none";
+          })
+          .catch((message) => {
+            unityShowBanner("Unity WebGL 로드 오류: " + message, "error");
+          });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>
