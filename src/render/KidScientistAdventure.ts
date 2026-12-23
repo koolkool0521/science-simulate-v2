@@ -100,7 +100,7 @@ export class KidScientistAdventure {
 
     this.buildKidAvatar();
     this.buildStations();
-    this.resetPlayerPosition();
+    this.resetPlayerPosition(true);
   }
 
   private buildKidAvatar(): void {
@@ -358,12 +358,12 @@ export class KidScientistAdventure {
     this.onInteract(this.nearbyStation);
   }
 
-  resetPlayerPosition(): void {
+  resetPlayerPosition(silent = false): void {
     this.avatarRoot.position.set(0.05, this.floorY, 1.55);
     this.avatarRoot.rotation.y = Math.PI;
     this.clickTarget = null;
     this.walkRing.visible = false;
-    this.checkNearbyStation();
+    this.checkNearbyStation(silent);
   }
 
   getPlayerPosition(): THREE.Vector3 {
@@ -474,7 +474,7 @@ export class KidScientistAdventure {
     this.checkNearbyStation();
   }
 
-  private checkNearbyStation(): void {
+  private checkNearbyStation(silent = false): void {
     const p = this.avatarRoot.position;
     let best: WebStationInfo | null = null;
     let bestDist = Infinity;
@@ -487,7 +487,7 @@ export class KidScientistAdventure {
     }
     if (best?.kind !== this.nearbyStation?.kind) {
       this.nearbyStation = best;
-      this.notify();
+      if (!silent) this.notify();
     }
   }
 

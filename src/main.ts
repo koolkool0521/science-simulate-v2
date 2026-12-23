@@ -269,10 +269,10 @@ const refreshAll = (syncToClass = true) => {
       : null;
 
   hud.setSessionInfo(activeSession, studentRec);
-  sceneA.syncState(stA);
-  sceneC.syncState(stC);
-  sceneB.syncState(stB);
-  sceneD.syncState(stD);
+  sceneA?.syncState(stA);
+  sceneC?.syncState(stC);
+  sceneB?.syncState(stB);
+  sceneD?.syncState(stD);
   hud.render(stA, stC, stB, stD, engineA.canUndo(), engineC.canUndo(), engineB.canUndo(), engineD.canUndo());
   portalModal.setSession(activeSession);
   portalModal.render(hud.getPortalModalRoot());
@@ -539,6 +539,7 @@ sceneA.setGraphicsQuality('high');
 sceneC.setGraphicsQuality('high');
 sceneB.setGraphicsQuality('high');
 sceneD.setGraphicsQuality('high');
+hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
 
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
