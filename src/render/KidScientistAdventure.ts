@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import type { ApparatusType } from '../core/types.ts';
 
-export type WebStationKind = 'chalkboard' | 'cabinet' | 'workbench' | 'cart_track' | 'observation_desk';
+export type WebStationKind =
+  | 'chalkboard'
+  | 'cabinet'
+  | 'workbench'
+  | 'cart_track'
+  | 'observation_desk'
+  | 'anatomy_stand';
 
 export interface WebStationInfo {
   kind: WebStationKind;
@@ -109,16 +115,33 @@ export class KidScientistAdventure {
     this.root.add(this.avatarRoot);
     this.avatarRoot.add(this.bodyPivot);
 
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xfad3b5, roughness: 0.42 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x2a1d15, roughness: 0.55 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x38b2ac, roughness: 0.48 });
+
+    // Mint collared shirt visible inside lab coat
+    const innerShirt = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.30, 8, 14), shirtMat);
+    innerShirt.position.set(0, 0.58, 0.032);
+    this.bodyPivot.add(innerShirt);
+
     // White science lab coat torso
     const coat = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.18, 0.34, 8, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf9fbff, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0xf9fbff, roughness: 0.42 })
     );
-    coat.position.y = 0.56;
+    coat.position.set(0, 0.56, -0.008);
     coat.castShadow = true;
     this.bodyPivot.add(coat);
 
-    // Cute orange backpack
+    // Gold name tag on lab coat chest
+    const nameTag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.045, 0.014),
+      new THREE.MeshStandardMaterial({ color: 0xffca28, roughness: 0.35, metalness: 0.3 })
+    );
+    nameTag.position.set(0.10, 0.67, 0.145);
+    this.bodyPivot.add(nameTag);
+
+    // Cute orange backpack with front pocket
     const pack = new THREE.Mesh(
       new THREE.BoxGeometry(0.26, 0.28, 0.13),
       new THREE.MeshStandardMaterial({ color: 0xff922b, roughness: 0.45 })
@@ -126,22 +149,43 @@ export class KidScientistAdventure {
     pack.position.set(0, 0.58, -0.17);
     pack.castShadow = true;
     this.bodyPivot.add(pack);
-
-    // Head
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.19, 16, 14),
-      new THREE.MeshStandardMaterial({ color: 0xffdcc0, roughness: 0.45 })
+    const pocket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.19, 0.11, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0xfcc419, roughness: 0.45 })
     );
-    head.position.y = 1.02;
+    pocket.position.set(0, 0.52, -0.245);
+    this.bodyPivot.add(pocket);
+
+    // Neck + Head + Ears + Eyes + Rosy Cheeks
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.08, 12), skinMat);
+    neck.position.y = 0.85;
+    this.bodyPivot.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.185, 20, 16), skinMat);
+    head.position.y = 1.03;
     head.castShadow = true;
     this.bodyPivot.add(head);
 
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.15 });
+    const cheekMat = new THREE.MeshStandardMaterial({ color: 0xf79d99, roughness: 0.5 });
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 10), skinMat);
+      ear.scale.set(0.7, 1.1, 0.6);
+      ear.position.set(sx * 0.175, 1.02, 0);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), eyeMat);
+      eye.position.set(sx * 0.068, 1.045, 0.162);
+      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), cheekMat);
+      cheek.scale.set(1.2, 0.65, 0.5);
+      cheek.position.set(sx * 0.102, 0.995, 0.148);
+      this.bodyPivot.add(ear, eye, cheek);
+    }
+
     // Hair cap
     const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.20, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.6 })
+      new THREE.SphereGeometry(0.198, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      hairMat
     );
-    hair.position.set(0, 1.06, -0.02);
+    hair.position.set(0, 1.07, -0.02);
     this.bodyPivot.add(hair);
 
     // Bright teal science goggles on forehead
@@ -155,24 +199,35 @@ export class KidScientistAdventure {
         emissiveIntensity: 0.35
       })
     );
-    goggles.position.set(0, 1.11, 0.16);
+    goggles.position.set(0, 1.12, 0.16);
     this.bodyPivot.add(goggles);
 
-    // Limbs
-    const armGeo = new THREE.CapsuleGeometry(0.055, 0.20, 6, 10);
+    // Limbs + Hands + Sneakers
+    const armGeo = new THREE.CapsuleGeometry(0.052, 0.20, 6, 10);
     const armMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.5 });
     this.leftArm = new THREE.Mesh(armGeo, armMat);
     this.leftArm.position.set(-0.24, 0.58, 0);
     this.rightArm = new THREE.Mesh(armGeo, armMat);
     this.rightArm.position.set(0.24, 0.58, 0);
+    for (const arm of [this.leftArm, this.rightArm]) {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), skinMat);
+      hand.position.y = -0.15;
+      arm.add(hand);
+    }
     this.bodyPivot.add(this.leftArm, this.rightArm);
 
-    const legGeo = new THREE.CapsuleGeometry(0.062, 0.18, 6, 10);
+    const legGeo = new THREE.CapsuleGeometry(0.06, 0.18, 6, 10);
     const legMat = new THREE.MeshStandardMaterial({ color: 0x2c4a73, roughness: 0.65 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf05438, roughness: 0.45 });
     this.leftLeg = new THREE.Mesh(legGeo, legMat);
-    this.leftLeg.position.set(-0.09, 0.20, 0);
+    this.leftLeg.position.set(-0.09, 0.21, 0);
     this.rightLeg = new THREE.Mesh(legGeo, legMat);
-    this.rightLeg.position.set(0.09, 0.20, 0);
+    this.rightLeg.position.set(0.09, 0.21, 0);
+    for (const leg of [this.leftLeg, this.rightLeg]) {
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.17), shoeMat);
+      shoe.position.set(0, -0.15, 0.03);
+      leg.add(shoe);
+    }
     this.bodyPivot.add(this.leftLeg, this.rightLeg);
 
     // Floating name badge above kid
@@ -187,13 +242,22 @@ export class KidScientistAdventure {
   }
 
   private buildStations(): void {
-    // Classroom Green Chalkboard mounted prominently on back wall
+    // Realistic Nano Banana Korean Elementary Science Chalkboard on back wall!
+    const chalkTex = new THREE.TextureLoader().load('/textures/classroom-chalkboard.jpg');
+    chalkTex.colorSpace = THREE.SRGBColorSpace;
     const chalkFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(2.35, 1.18, 0.06),
-      new THREE.MeshStandardMaterial({ color: 0xc9935b, roughness: 0.55 })
+      new THREE.BoxGeometry(2.42, 1.28, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0xb98249, roughness: 0.52 })
     );
-    chalkFrame.position.set(-0.35, 1.15, -2.30);
+    chalkFrame.position.set(-0.35, 1.18, -2.31);
     this.root.add(chalkFrame);
+
+    const chalkFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.32, 1.18),
+      new THREE.MeshBasicMaterial({ map: chalkTex })
+    );
+    chalkFace.position.set(-0.35, 1.18, -2.28);
+    this.root.add(chalkFace);
 
     const defs: Array<WebStationInfo & { signBg: string; signY: number }> = [
       {
@@ -245,6 +309,16 @@ export class KidScientistAdventure {
         colorHex: 0x845ef7,
         signBg: '#6741d9',
         signY: 1.60
+      },
+      {
+        kind: 'anatomy_stand',
+        titleKo: '인체구조모형 관찰대',
+        promptKo: '🫀 살아 움직이는 인체구조모형 확대 관찰하기!',
+        pos: new THREE.Vector3(2.35, this.floorY, 0.45),
+        radius: 1.25,
+        colorHex: 0xe63946,
+        signBg: '#c92a2a',
+        signY: 1.85
       }
     ];
 

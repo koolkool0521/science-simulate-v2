@@ -26,7 +26,7 @@ import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
 import type { AdventureStateSnapshot, CarriedToolState, WebStationKind } from '../render/KidScientistAdventure.ts';
 import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
-import { renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
+import { type LivingAnatomyUiActions, renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
 
 export interface HudCallbacks {
   onCommand: (cmd: Command) => void;
@@ -54,6 +54,8 @@ export interface HudCallbacks {
   onAdventureDpad: (x: number, y: number) => void;
   onAdventureInteract: () => void;
   onAdventurePickFromCabinet: (tool: CarriedToolState) => void;
+  onOpenLivingAnatomy: () => void;
+  anatomyActions?: LivingAnatomyUiActions;
 }
 
 const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string; thumb?: string }> = [
@@ -183,7 +185,7 @@ export class HudController {
       <div class="app-shell">
         <header class="topbar">
           <div class="brand">
-            <span class="brand-badge">🔬</span>
+            <img src="/textures/kid-scientist-portrait.jpg" alt="어린이 과학자" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid #ff922b;box-shadow:0 2px 6px rgba(0,0,0,0.15)" />
             <span>신나는 3D 과학실</span>
             <small>초등 탐구실</small>
           </div>
@@ -329,13 +331,15 @@ export class HudController {
         this.root.querySelector('#left-panel')!,
         stateD,
         this.callbacks.onLifeCommand,
-        this.callbacks.onResetLifeCamera
+        this.callbacks.onResetLifeCamera,
+        this.callbacks.anatomyActions
       );
       renderLifeRightPanel(
         this.root.querySelector('#right-panel')!,
         stateD,
         this.callbacks.onLifeCommand,
-        this.callbacks.onImportWeatherIntoD
+        this.callbacks.onImportWeatherIntoD,
+        this.callbacks.anatomyActions
       );
       this.renderLifeTelemetry(stateD);
     } else {
@@ -363,10 +367,16 @@ export class HudController {
       roomOrder
         .map((rid) => {
           const meta = ROOM_META[rid];
-          const active = !this.unityHqOpen && this.currentRoomTab === rid ? 'active' : '';
+          const active =
+            !this.unityHqOpen &&
+            this.currentRoomTab === rid &&
+            !(rid === 'D' && stateD.viewMode === 'anatomy_health')
+              ? 'active'
+              : '';
           return `<button class="btn room-tab-btn ${active}" data-room="${rid}">${ROOM_ICONS[rid]} ${meta.name}</button>`;
         })
         .join('') +
+      `<button class="btn room-tab-btn ${!this.unityHqOpen && this.currentRoomTab === 'D' && stateD.viewMode === 'anatomy_health' ? 'active' : ''}" id="btn-living-anatomy-tab">🫀 인체구조모형</button>` +
       `<button class="btn room-tab-btn ${this.unityHqOpen ? 'grape' : ''}" id="btn-unity-hq-tab">🎮 고품질 모드 (Unity)</button>`;
 
     tabsEl.querySelectorAll('[data-room]').forEach((btn) => {
@@ -377,6 +387,13 @@ export class HudController {
         this.currentRoomTab = rid;
         this.callbacks.onSwitchRoomTab(rid);
       });
+    });
+
+    tabsEl.querySelector('#btn-living-anatomy-tab')?.addEventListener('click', () => {
+      this.unityHqOpen = false;
+      this.syncUnityStageVisibility();
+      this.currentRoomTab = 'D';
+      this.callbacks.onOpenLivingAnatomy();
     });
 
     tabsEl.querySelector('#btn-unity-hq-tab')?.addEventListener('click', () => {

@@ -12,18 +12,36 @@ import {
   MICRO_SPECIMENS,
   ORGANISM_SPECIMENS
 } from '../core/life.ts';
+import {
+  type AnatomyLayerKey,
+  type AnatomyTelemetry,
+  type MuscleCommand,
+  ORGAN_CURRICULUM_CARDS
+} from '../render/LivingHumanAnatomy.ts';
+
+export interface LivingAnatomyUiActions {
+  getTelemetry: () => AnatomyTelemetry | null;
+  getLayers: () => Record<AnatomyLayerKey, boolean>;
+  onToggleLayer: (layer: AnatomyLayerKey, visible: boolean) => void;
+  onMuscleCommand: (cmd: MuscleCommand) => void;
+  onActivityMode: (mode: 'rest' | 'exercise') => void;
+  onDigestiveTrace: () => void;
+  onNerveReflex: () => void;
+  onSelectOrgan: (organId: string) => void;
+}
 
 export function renderLifeLeftPanel(
   container: Element,
   state: LifeState,
   onLifeCommand: (cmd: LifeCommand) => void,
-  onResetLifeCam: () => void
+  onResetLifeCam: () => void,
+  anatomy?: LivingAnatomyUiActions
 ): void {
   const views: Array<[LifeViewMode, string]> = [
-    ['plant_growth', '식물 생장·기관'],
-    ['eco_classify', '분류·먹이 그물'],
-    ['cell_micro', '세포·미생물'],
-    ['anatomy_health', '관절·폐·형광']
+    ['plant_growth', '🌱 식물 생장'],
+    ['eco_classify', '🦋 분류·먹이'],
+    ['cell_micro', '🔬 세포·현미경'],
+    ['anatomy_health', '🫀 인체구조모형']
   ];
 
   let bodyHtml = '';
@@ -103,19 +121,78 @@ export function renderLifeLeftPanel(
       </div>
     `;
   } else {
+    const tele = anatomy?.getTelemetry();
+    const layers = anatomy?.getLayers() ?? {
+      skin: true,
+      skeleton: true,
+      muscles: true,
+      circulatory: true,
+      respiratory: true,
+      digestive: true,
+      excretory: true,
+      nervous: true
+    };
+    const layerLabels: Array<[AnatomyLayerKey, string]> = [
+      ['skin', '반투명 피부'],
+      ['skeleton', '🦴 뼈·관절'],
+      ['muscles', '💪 근육'],
+      ['circulatory', '❤️ 순환(혈액)'],
+      ['respiratory', '🫁 호흡(폐)'],
+      ['digestive', '🍽️ 소화(위·장)'],
+      ['excretory', '💧 배설(콩팥)'],
+      ['nervous', '⚡ 신경(뇌)']
+    ];
+    const muscleBtns: Array<[MuscleCommand, string]> = [
+      ['flex_arm', '💪 팔 굽히기'],
+      ['extend_arm', '🤚 팔 펴기'],
+      ['flex_knee', '🦵 무릎 굽히기'],
+      ['walk_cycle', '🚶 제자리 걷기'],
+      ['relax', '🧘 휴식 자세']
+    ];
+
     bodyHtml = `
       <div class="card">
-        <h3>팔 관절·근육 모형 (5-1-13 · 가동범위 0~135°)</h3>
-        <label>팔 굽힘 각도: <b>${state.elbowAngle_deg}°</b>
+        <h3>💪 근육 움직임 지시 (초등 6-2)</h3>
+        <div class="inspector-row">
+          ${muscleBtns
+            .map(
+              ([cmd, lbl]) =>
+                `<button class="btn sm ${tele?.muscleCommand === cmd ? 'active' : ''}" data-muscle-cmd="${cmd}">${lbl}</button>`
+            )
+            .join('')}
+        </div>
+        <label>팔꿈치 직접 굽힘 각도 (0~135°): <b>${state.elbowAngle_deg}°</b>
           <input type="range" id="d-elbow" min="0" max="135" step="5" value="${state.elbowAngle_deg}" />
         </label>
       </div>
+
       <div class="card">
-        <h3>호흡(폐) 모형 (5-1-14)</h3>
-        <label>아래 고무막 당기기(내릴수록 용적 증가): <b>${state.diaphragmPull_pct}%</b>
+        <h3>❤️ 살아있는 장기 · 생리 활동 제어</h3>
+        <div class="inspector-row">
+          <button class="btn sm ${(!tele || tele.heartRate_bpm < 100) ? 'active' : ''}" id="anat-rest">😌 휴식 (72 BPM)</button>
+          <button class="btn sm ${tele && tele.heartRate_bpm >= 100 ? 'active' : ''}" id="anat-ex">🏃 운동 후 (130 BPM)</button>
+        </div>
+        <div class="inspector-row">
+          <button class="btn sm primary" id="anat-digest">🍎 음식물 소화 추적</button>
+          <button class="btn sm grape" id="anat-nerve">⚡ 자극→반응 신경 실험</button>
+        </div>
+        <label>가로막(횡격막) 당기기 (5-1-14): <b>${state.diaphragmPull_pct}%</b>
           <input type="range" id="d-diaph" min="0" max="100" step="5" value="${state.diaphragmPull_pct}" />
         </label>
       </div>
+
+      <div class="card">
+        <h3>🔬 인체 투시 레이어 켜기/끄기</h3>
+        <div class="inspector-row">
+          ${layerLabels
+            .map(
+              ([lk, lbl]) =>
+                `<button class="btn sm ${layers[lk] ? 'active' : ''}" data-anat-layer="${lk}">${lbl}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
       <div class="card">
         <h3>형광 접촉 경로 추적 (3-2-08)</h3>
         <div class="inspector-row">
@@ -208,13 +285,33 @@ export function renderLifeLeftPanel(
   container.querySelector('#d-touch-reset')?.addEventListener('click', () =>
     onLifeCommand({ action: 'reset_contact_trace' })
   );
+
+  // Living 3D Human Anatomy interactive control bindings
+  container.querySelectorAll('[data-muscle-cmd]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const cmd = b.getAttribute('data-muscle-cmd') as MuscleCommand;
+      anatomy?.onMuscleCommand(cmd);
+    });
+  });
+  container.querySelector('#anat-rest')?.addEventListener('click', () => anatomy?.onActivityMode('rest'));
+  container.querySelector('#anat-ex')?.addEventListener('click', () => anatomy?.onActivityMode('exercise'));
+  container.querySelector('#anat-digest')?.addEventListener('click', () => anatomy?.onDigestiveTrace());
+  container.querySelector('#anat-nerve')?.addEventListener('click', () => anatomy?.onNerveReflex());
+  container.querySelectorAll('[data-anat-layer]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const lk = b.getAttribute('data-anat-layer') as AnatomyLayerKey;
+      const cur = anatomy?.getLayers()[lk] ?? true;
+      anatomy?.onToggleLayer(lk, !cur);
+    });
+  });
 }
 
 export function renderLifeRightPanel(
   container: Element,
   state: LifeState,
   onLifeCommand: (cmd: LifeCommand) => void,
-  onImportWeatherFromB: () => void
+  onImportWeatherFromB: () => void,
+  anatomy?: LivingAnatomyUiActions
 ): void {
   const plant = evaluatePlantGrowth(state.expWater, state.expLight, state.plantDayIdx);
   const fw = analyzeFoodWeb(state.foodWebLinks);
@@ -223,8 +320,45 @@ export function renderLifeRightPanel(
   const contact = evaluateContactTrace(state.contactSteps);
   const bf = BUTTERFLY_STAGES[state.butterflyStageIdx];
   const micro = MICRO_SPECIMENS.find((m) => m.id === state.activeMicroId) ?? MICRO_SPECIMENS[0];
+  const tele = anatomy?.getTelemetry();
+  const organCard =
+    ORGAN_CURRICULUM_CARDS[tele?.selectedOrganId ?? 'heart'] ?? ORGAN_CURRICULUM_CARDS.heart;
+
+  const anatomyCardHtml =
+    state.viewMode === 'anatomy_health'
+      ? `
+      <div class="card" style="border-color:#f06595;background:#fff5f7">
+        <h3>🫀 살아있는 인체구조모형 실시간 계측</h3>
+        <div style="font-size:13px;line-height:1.6">
+          <div>❤️ 심장 박동: <b>${tele?.heartRate_bpm ?? 72} 회/분</b> · 동맥(적)/정맥(청) 순환 중</div>
+          <div>🫁 호흡: <b>${tele?.respRate_bpm ?? 16} 회/분</b> · ${tele?.breathPhaseKo ?? '규칙적 들숨/날숨'}</div>
+          <div>💪 위팔 이두근: <b>${tele?.bicepsStateKo ?? '이완'}</b> / 삼두근: <b>${tele?.tricepsStateKo ?? '이완'}</b></div>
+          <div>🍎 소화 상태: <b>${tele?.digestiveStageKo ?? '연동운동 중'}</b></div>
+          <div>⚡ 신경 전달: <b>${tele?.nerveStageKo ?? '대기 중'}</b></div>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+          ${Object.values(ORGAN_CURRICULUM_CARDS)
+            .map(
+              (c) =>
+                `<button class="btn sm ${organCard.id === c.id ? 'active' : ''}" data-organ-pick="${c.id}" style="min-height:34px;font-size:12px">${c.nameKo.split(' ')[0]}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="notice" style="margin-top:6px;background:#ffffff">
+          <b>${organCard.nameKo}</b> <small>(${organCard.gradeTag} · ${organCard.systemKo})</small>
+          <div style="margin-top:4px">${organCard.summaryKo}</div>
+          <small style="color:#c92a2a;font-weight:700">▶ ${organCard.liveActionKo}</small>
+        </div>
+        <details>
+          <summary style="cursor:pointer;font-weight:700;color:#b71c1c;font-size:13px">📖 초등 과학교과서 인체 구조도 확대 보기</summary>
+          <img src="/textures/human-anatomy-chart.jpg" alt="초등 과학 인체 구조도" style="width:100%;border-radius:12px;margin-top:6px;border:2px solid #ffc9c9" />
+        </details>
+      </div>
+      `
+      : '';
 
   container.innerHTML = `
+    ${anatomyCardHtml}
     <div class="card">
       <h3>생명과학 계측 및 고정 표본 자료</h3>
       <div class="notice ${plant.fairTestHold ? 'warning' : ''}">${plant.messageKo}</div>
@@ -279,4 +413,10 @@ export function renderLifeRightPanel(
     onLifeCommand({ action: 'record_observation', note });
   });
   container.querySelector('#d-import-b')?.addEventListener('click', onImportWeatherFromB);
+  container.querySelectorAll('[data-organ-pick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const oid = b.getAttribute('data-organ-pick');
+      if (oid) anatomy?.onSelectOrgan(oid);
+    });
+  });
 }

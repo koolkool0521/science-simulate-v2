@@ -10,6 +10,12 @@ import {
   type LifeState,
   MICRO_SPECIMENS
 } from '../core/life.ts';
+import {
+  type AnatomyLayerKey,
+  type AnatomyTelemetry,
+  LivingHumanAnatomy,
+  type MuscleCommand
+} from './LivingHumanAnatomy.ts';
 
 function drawMicroEyepieceTexture(state: LifeState): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -122,19 +128,21 @@ export class LifeSceneManager {
   private eyepieceScreen!: THREE.Mesh;
   private lastMicroKey = '';
 
-  // Anatomy arm & lung bell-jar
-  private forearmPivot = new THREE.Group();
-  private bicepsMesh!: THREE.Mesh;
-  private tricepsMesh!: THREE.Mesh;
-  private lungBalloonL!: THREE.Mesh;
-  private lungBalloonR!: THREE.Mesh;
-  private diaphragmMesh!: THREE.Mesh;
+  // Living 3D Elementary Human Anatomy Model (6-2 Unit 4) + Contact Trail
+  private livingAnatomy!: LivingHumanAnatomy;
   private contactBeadsGroup = new THREE.Group();
+  private timer = new THREE.Timer();
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private lastSyncedElbowDeg = -1;
+  private lastSyncedDiaphPct = -1;
+  private onOrganClicked?: (organId: string) => void;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, onOrganClicked?: (organId: string) => void) {
     this.container = container;
+    this.onOrganClicked = onOrganClicked;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xe6f2ee);
+    this.scene.background = new THREE.Color(0xeaf5f2);
 
     const w = Math.max(container.clientWidth, 320);
     const h = Math.max(container.clientHeight, 240);
@@ -179,9 +187,39 @@ export class LifeSceneManager {
 
     this.scene.add(this.plantGroup, this.ecoGroup, this.microGroup, this.anatomyGroup);
 
+    this.timer.connect(document);
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
+
+    // Click any 3D organ in Anatomy mode to inspect its Korean curriculum card!
+    this.renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (!this.anatomyGroup.visible || !this.livingAnatomy) return;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObject(this.livingAnatomy.root, true);
+      for (const h of hits) {
+        let cur: THREE.Object3D | null = h.object;
+        while (cur) {
+          if (cur.userData?.organId) {
+            const oid = cur.userData.organId as string;
+            this.livingAnatomy.setSelectedOrgan(oid);
+            this.onOrganClicked?.(oid);
+            return;
+          }
+          cur = cur.parent;
+        }
+      }
+    });
+
     this.renderer.setAnimationLoop(() => {
+      this.timer.update();
+      const dt = Math.min(0.05, this.timer.getDelta());
+      const elapsed = this.timer.getElapsed();
+      if (this.anatomyGroup.visible && this.livingAnatomy) {
+        this.livingAnatomy.update(dt, elapsed);
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     });
@@ -333,78 +371,98 @@ export class LifeSceneManager {
   }
 
   private buildAnatomyStation(): void {
-    // Left: Articulated Elbow Joint + Antagonistic Muscles (5-1-13)
-    const armBase = new THREE.Group();
-    armBase.position.set(-0.72, 0.65, 0);
-    this.anatomyGroup.add(armBase);
+    // Full-scale Living 3D Human Anatomy Model (초등 6-2 우리 몸의 구조와 기능)
+    this.livingAnatomy = new LivingHumanAnatomy();
+    this.livingAnatomy.root.position.set(-0.36, 0.0, 0.04);
+    this.livingAnatomy.root.scale.setScalar(0.95);
+    this.anatomyGroup.add(this.livingAnatomy.root);
 
-    const humerus = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.036, 0.036, 0.48, 16),
-      new THREE.MeshStandardMaterial({ color: 0xf3eee3, roughness: 0.55 })
+    // Framed Nano Banana Korean Human Body Anatomy Wall Chart right beside the living 3D model!
+    const texLoader = new THREE.TextureLoader();
+    const chartTex = texLoader.load('/textures/human-anatomy-chart.jpg');
+    chartTex.colorSpace = THREE.SRGBColorSpace;
+    const chartStand = new THREE.Mesh(
+      new THREE.BoxGeometry(1.52, 0.92, 0.045),
+      new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.48 })
     );
-    humerus.position.y = -0.24;
-    armBase.add(humerus);
+    chartStand.position.set(0.76, 0.88, -0.34);
+    chartStand.rotation.y = -0.22;
+    chartStand.castShadow = true;
+    this.anatomyGroup.add(chartStand);
 
-    this.bicepsMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.055, 14, 12),
-      new THREE.MeshStandardMaterial({ color: 0xd84315, roughness: 0.55 })
+    const chartFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.44, 0.84),
+      new THREE.MeshBasicMaterial({ map: chartTex })
     );
-    this.bicepsMesh.position.set(0.065, -0.24, 0);
-    armBase.add(this.bicepsMesh);
+    chartFace.position.set(0.76, 0.88, -0.315);
+    chartFace.rotation.y = -0.22;
+    this.anatomyGroup.add(chartFace);
 
-    this.tricepsMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.048, 14, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe57373, roughness: 0.6 })
-    );
-    this.tricepsMesh.position.set(-0.062, -0.24, 0);
-    armBase.add(this.tricepsMesh);
-
-    this.forearmPivot.position.set(0, -0.48, 0);
-    armBase.add(this.forearmPivot);
-
-    const forearm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.026, 0.44, 16),
-      new THREE.MeshStandardMaterial({ color: 0xf3eee3, roughness: 0.55 })
-    );
-    forearm.position.set(0, -0.22, 0);
-    this.forearmPivot.add(forearm);
-
-    // Right: Bell-Jar Lung Respiratory Model (5-1-14)
-    const lungGroup = new THREE.Group();
-    lungGroup.position.set(0.55, 0.04, 0);
-    this.anatomyGroup.add(lungGroup);
-
-    const jar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.30, 0.62, 28, 1, true),
-      new THREE.MeshPhysicalMaterial({ color: 0xe3f6fc, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
-    );
-    jar.position.y = 0.36;
-    lungGroup.add(jar);
-
-    const trachea = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.024, 0.24, 14),
-      new THREE.MeshStandardMaterial({ color: 0xb0bec5 })
-    );
-    trachea.position.y = 0.62;
-    lungGroup.add(trachea);
-
-    const balloonMat = new THREE.MeshStandardMaterial({ color: 0xf06292, roughness: 0.45 });
-    this.lungBalloonL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 18, 14), balloonMat);
-    this.lungBalloonL.position.set(-0.11, 0.38, 0);
-    this.lungBalloonR = new THREE.Mesh(new THREE.SphereGeometry(0.11, 18, 14), balloonMat);
-    this.lungBalloonR.position.set(0.11, 0.38, 0);
-    lungGroup.add(this.lungBalloonL, this.lungBalloonR);
-
-    this.diaphragmMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.29, 0.29, 0.03, 24),
-      new THREE.MeshStandardMaterial({ color: 0x00897b, roughness: 0.7 })
-    );
-    this.diaphragmMesh.position.y = 0.06;
-    lungGroup.add(this.diaphragmMesh);
+    // Stand legs holding the reference chart
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.5 });
+    for (const lx of [-0.55, 0.55]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.44, 10), legMat);
+      leg.position.set(0.76 + lx * Math.cos(0.22), 0.22, -0.34 - lx * Math.sin(0.22));
+      this.anatomyGroup.add(leg);
+    }
 
     // Front fluorescent contact trail beads (3-2-08)
-    this.contactBeadsGroup.position.set(-0.7, 0.06, 0.45);
+    this.contactBeadsGroup.position.set(0.25, 0.06, 0.42);
     this.anatomyGroup.add(this.contactBeadsGroup);
+  }
+
+  // === Interactive Living Human Anatomy API ===
+
+  setAnatomyLayer(layer: AnatomyLayerKey, visible: boolean): void {
+    this.livingAnatomy?.setLayerVisible(layer, visible);
+  }
+
+  getAnatomyLayerState(): Record<AnatomyLayerKey, boolean> {
+    const keys: AnatomyLayerKey[] = [
+      'skin',
+      'skeleton',
+      'muscles',
+      'circulatory',
+      'respiratory',
+      'digestive',
+      'excretory',
+      'nervous'
+    ];
+    const out = {} as Record<AnatomyLayerKey, boolean>;
+    for (const k of keys) {
+      out[k] = this.livingAnatomy ? this.livingAnatomy.isLayerVisible(k) : true;
+    }
+    return out;
+  }
+
+  setAnatomyActivity(mode: 'rest' | 'exercise'): void {
+    this.livingAnatomy?.setActivityMode(mode);
+  }
+
+  setAnatomyMuscleCommand(cmd: MuscleCommand): void {
+    this.livingAnatomy?.setMuscleCommand(cmd);
+  }
+
+  startAnatomyDigestiveTrace(): void {
+    this.livingAnatomy?.startDigestiveTrace();
+  }
+
+  triggerAnatomyNerveReflex(): void {
+    this.livingAnatomy?.triggerNerveReflex();
+  }
+
+  selectAnatomyOrgan(organId: string): void {
+    this.livingAnatomy?.setSelectedOrgan(organId);
+  }
+
+  getAnatomyTelemetry(): AnatomyTelemetry | null {
+    return this.livingAnatomy ? this.livingAnatomy.getTelemetry(this.timer.getElapsed()) : null;
+  }
+
+  focusAnatomyView(): void {
+    this.camera.position.set(0.18, 1.18, 2.25);
+    this.controls.target.set(0.05, 0.92, 0.0);
+    this.controls.update();
   }
 
   private hqEnvTex: THREE.Texture | null = null;
@@ -485,20 +543,18 @@ export class LifeSceneManager {
       }
     }
 
-    // 4. Anatomy & Contact Trace
+    // 4. Living Human Anatomy & Contact Trace
     if (state.viewMode === 'anatomy_health') {
-      const arm = evaluateElbowAnatomy(state.elbowAngle_deg);
-      this.forearmPivot.rotation.z = (arm.clampedAngle_deg * Math.PI) / 180;
-      const biScaleY = arm.bicepsLength_pct / 100;
-      const biBulge = 1 + (1 - biScaleY) * 1.1;
-      this.bicepsMesh.scale.set(biBulge, biScaleY * 2.2, biBulge);
-      const triScaleY = arm.tricepsLength_pct / 100;
-      this.tricepsMesh.scale.set(1, triScaleY * 2.1, 1);
-
-      const resp = evaluateRespiratoryModel(state.diaphragmPull_pct);
-      this.lungBalloonL.scale.setScalar(resp.balloonRadiusScale);
-      this.lungBalloonR.scale.setScalar(resp.balloonRadiusScale);
-      this.diaphragmMesh.position.y = 0.11 - (resp.pull_pct / 100) * 0.09;
+      if (state.elbowAngle_deg !== this.lastSyncedElbowDeg) {
+        this.lastSyncedElbowDeg = state.elbowAngle_deg;
+        const arm = evaluateElbowAnatomy(state.elbowAngle_deg);
+        this.livingAnatomy?.setManualElbowAngle(arm.clampedAngle_deg);
+      }
+      if (state.diaphragmPull_pct !== this.lastSyncedDiaphPct) {
+        this.lastSyncedDiaphPct = state.diaphragmPull_pct;
+        const resp = evaluateRespiratoryModel(state.diaphragmPull_pct);
+        this.livingAnatomy?.setActivityMode(resp.pull_pct >= 65 ? 'exercise' : 'rest');
+      }
 
       // Update fluorescent contact beads
       while (this.contactBeadsGroup.children.length > 0) {
@@ -525,6 +581,8 @@ export class LifeSceneManager {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.timer.dispose();
+    this.livingAnatomy?.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.renderer.dispose();

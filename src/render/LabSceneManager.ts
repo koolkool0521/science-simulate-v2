@@ -10,6 +10,7 @@ import {
   KidScientistAdventure,
   type WebStationInfo
 } from './KidScientistAdventure.ts';
+import { LivingHumanAnatomy } from './LivingHumanAnatomy.ts';
 
 export interface SceneInteractionCallbacks {
   onSelectObject: (id: string | null) => void;
@@ -50,6 +51,20 @@ export class LabSceneManager {
   private resizeObserver: ResizeObserver;
   private animator: ActionAnimator;
   private adventure: KidScientistAdventure;
+  private classroomAnatomy: LivingHumanAnatomy | null = null;
+
+  // Smooth continuous cart interpolation (prevents sudden teleporting!)
+  private visualCartPos_m = new Map<string, number>();
+
+  // Automatic beaker close-up camera focus (zoom in -> show rising level -> return to original view!)
+  private focusAnim: {
+    phase: 'zoom_in' | 'hold' | 'return';
+    elapsed: number;
+    savedCamPos: THREE.Vector3;
+    savedTarget: THREE.Vector3;
+    focusCamPos: THREE.Vector3;
+    focusTarget: THREE.Vector3;
+  } | null = null;
 
   constructor(container: HTMLElement, callbacks: SceneInteractionCallbacks) {
     this.container = container;
@@ -132,19 +147,23 @@ export class LabSceneManager {
     this.warmSunLight.position.set(-3.2, 2.9, 1.8);
     this.scene.add(this.warmSunLight);
 
-    // Warm bright sunlit classroom window on left side wall
+    const texLoader = new THREE.TextureLoader();
+
+    // Warm bright sunlit classroom window on left side wall with photorealistic Korean schoolyard view!
+    const winTex = texLoader.load('/textures/classroom-window-view.jpg');
+    winTex.colorSpace = THREE.SRGBColorSpace;
     const winFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 1.5, 2.0),
-      new THREE.MeshStandardMaterial({ color: 0xfff8eb, roughness: 0.4 })
+      new THREE.BoxGeometry(0.09, 1.62, 2.35),
+      new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.4 })
     );
-    winFrame.position.set(-3.6, 1.25, -0.4);
+    winFrame.position.set(-3.6, 1.18, -0.35);
     this.scene.add(winFrame);
     const winPane = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.86, 1.36),
-      new THREE.MeshBasicMaterial({ color: 0xeaf8ff })
+      new THREE.PlaneGeometry(2.24, 1.50),
+      new THREE.MeshBasicMaterial({ map: winTex })
     );
     winPane.rotation.y = Math.PI / 2;
-    winPane.position.set(-3.55, 1.25, -0.4);
+    winPane.position.set(-3.55, 1.18, -0.35);
     this.scene.add(winPane);
 
     // Subtle golden sunlight dust motes floating gently in High-Quality Mode
@@ -192,7 +211,6 @@ export class LabSceneManager {
     this.scene.add(track);
 
     // Warm oak wooden table frame & legs upgraded with Nano Banana wood PBR texture!
-    const texLoader = new THREE.TextureLoader();
     const woodTex = texLoader.load('/textures/lab-bench-wood.jpg');
     woodTex.colorSpace = THREE.SRGBColorSpace;
     woodTex.wrapS = THREE.RepeatWrapping;
@@ -213,10 +231,15 @@ export class LabSceneManager {
       }
     }
 
-    // Science room floor & back wall
+    // Science room natural oak parquet floor & realistic classroom back wall
+    const floorTex = texLoader.load('/textures/classroom-floor-wood.jpg');
+    floorTex.colorSpace = THREE.SRGBColorSpace;
+    floorTex.wrapS = THREE.RepeatWrapping;
+    floorTex.wrapT = THREE.RepeatWrapping;
+    floorTex.repeat.set(5, 5);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(14, 14),
-      new THREE.MeshStandardMaterial({ color: 0xd4dfe2, roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.68, metalness: 0.04 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.92;
@@ -225,10 +248,42 @@ export class LabSceneManager {
 
     const backWall = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 5),
-      new THREE.MeshStandardMaterial({ color: 0xf4f8f7, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0xf7f4ea, roughness: 0.88 })
     );
     backWall.position.set(0, 1.5, -2.4);
     this.scene.add(backWall);
+
+    // Side right wall with realistic Korean Human Body Anatomy Wall Chart!
+    const rightWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 5),
+      new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.88 })
+    );
+    rightWall.rotation.y = -Math.PI / 2;
+    rightWall.position.set(3.65, 1.5, 0.2);
+    this.scene.add(rightWall);
+
+    const anatomyChartTex = texLoader.load('/textures/human-anatomy-chart.jpg');
+    anatomyChartTex.colorSpace = THREE.SRGBColorSpace;
+    const chartFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 1.18, 1.92),
+      new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.45 })
+    );
+    chartFrame.position.set(3.58, 1.02, 0.15);
+    this.scene.add(chartFrame);
+    const chartFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.82, 1.08),
+      new THREE.MeshBasicMaterial({ map: anatomyChartTex })
+    );
+    chartFace.rotation.y = -Math.PI / 2;
+    chartFace.position.set(3.55, 1.02, 0.15);
+    this.scene.add(chartFace);
+
+    // Full-scale Living 3D Human Anatomy Stand right inside the Science Classroom!
+    this.classroomAnatomy = new LivingHumanAnatomy();
+    this.classroomAnatomy.root.position.set(2.58, -0.92, 0.25);
+    this.classroomAnatomy.root.rotation.y = -Math.PI * 0.42;
+    this.classroomAnatomy.root.scale.setScalar(0.95);
+    this.scene.add(this.classroomAnatomy.root);
 
     // Back wall reagent cabinet + sink silhouette for authentic elementary science classroom depth
     const cabMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xedd7bc, roughness: 0.62 });
@@ -435,6 +490,9 @@ export class LabSceneManager {
 
       // Compute world position (if mounted on cart/scale/hotplate, follow parent!)
       // Skip overwriting actor position while an active 3D action animation is moving it!
+      if (obj.type === 'cart' && !this.visualCartPos_m.has(obj.id)) {
+        this.visualCartPos_m.set(obj.id, obj.meta.position_m ?? 0);
+      }
       if (!this.animator.isAnimatingActor(obj.id)) {
         const worldPos = this.computeWorldPosition(obj, state.objects);
         vis.group.position.set(worldPos.x, worldPos.y, worldPos.z);
@@ -472,6 +530,30 @@ export class LabSceneManager {
       colorHex: params.colorHex ?? 0x4fc3f7,
       labelKo: params.labelKo
     });
+
+    // Smoothly zoom in on the receiving beaker/cup to show liquid rising slowly, then return to original view!
+    if (
+      !this.adventure.isExploreMode() &&
+      (params.kind === 'transfer' || params.kind === 'apply_dropper' || params.kind === 'add_species' || params.kind === 'filter')
+    ) {
+      const focusTargetPos = (receiverPos ?? targetPos).clone();
+      this.startTemporaryFocus(focusTargetPos);
+    }
+  }
+
+  private startTemporaryFocus(worldPos: THREE.Vector3): void {
+    const savedCamPos = this.focusAnim ? this.focusAnim.savedCamPos.clone() : this.camera.position.clone();
+    const savedTarget = this.focusAnim ? this.focusAnim.savedTarget.clone() : this.controls.target.clone();
+    const focusTarget = new THREE.Vector3(worldPos.x, worldPos.y + 0.11, worldPos.z);
+    const focusCamPos = new THREE.Vector3(worldPos.x + 0.18, worldPos.y + 0.34, worldPos.z + 0.56);
+    this.focusAnim = {
+      phase: 'zoom_in',
+      elapsed: 0,
+      savedCamPos,
+      savedTarget,
+      focusCamPos,
+      focusTarget
+    };
   }
 
   private computeWorldPosition(obj: LabObject, all: LabObject[]): { x: number; y: number; z: number } {
@@ -479,13 +561,14 @@ export class LabSceneManager {
       const parent = all.find((o) => o.id === obj.containerId);
       if (parent) {
         const pPos = this.computeWorldPosition(parent, all);
-        const yOffset = parent.type === 'cart' ? 0.1 : parent.type === 'scale' ? 0.068 : parent.type === 'hotplate' ? 0.065 : 0.08;
+        const yOffset = parent.type === 'cart' ? 0.1 : parent.type === 'scale' ? 0.068 : parent.type === 'hotplate' ? 0.105 : 0.08;
         return { x: pPos.x, y: pPos.y + yOffset, z: pPos.z };
       }
     }
-    // Cart animates along track by position_m!
+    // Cart animates smoothly along track using interpolated visualCartPos_m (zero teleporting!)
     if (obj.type === 'cart') {
-      const shift = Math.min(0.85, (obj.meta.position_m ?? 0) * 0.42);
+      const pos_m = this.visualCartPos_m.get(obj.id) ?? (obj.meta.position_m ?? 0);
+      const shift = Math.min(0.95, pos_m * 0.42);
       return { x: obj.pose.position.x + shift, y: 0.012, z: obj.pose.position.z };
     }
     return { x: obj.pose.position.x, y: 0.002, z: obj.pose.position.z };
@@ -515,6 +598,7 @@ export class LabSceneManager {
 
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      this.focusAnim = null; // Immediately yield auto-zoom if student interacts manually!
       this.updatePointerFromEvent(e);
 
       // In Kid Scientist Explore Mode: clicking/tapping the classroom floor walks the kid there!
@@ -629,13 +713,46 @@ export class LabSceneManager {
 
   private renderFrame(): void {
     this.timer.update();
-    const dt = this.timer.getDelta();
+    const dt = Math.min(0.06, this.timer.getDelta());
     const elapsed = this.timer.getElapsed();
-    if (!this.adventure.isExploreMode()) {
+
+    // Update automatic beaker close-up -> hold -> return camera choreography
+    if (!this.adventure.isExploreMode() && this.focusAnim) {
+      const fa = this.focusAnim;
+      fa.elapsed += dt;
+      const smooth = (u: number) => u * u * (3 - 2 * u);
+      if (fa.phase === 'zoom_in') {
+        const u = smooth(Math.min(1, fa.elapsed / 0.45));
+        this.camera.position.lerpVectors(fa.savedCamPos, fa.focusCamPos, u);
+        this.controls.target.lerpVectors(fa.savedTarget, fa.focusTarget, u);
+        if (fa.elapsed >= 0.45) {
+          fa.phase = 'hold';
+          fa.elapsed = 0;
+        }
+      } else if (fa.phase === 'hold') {
+        this.camera.position.copy(fa.focusCamPos);
+        this.controls.target.copy(fa.focusTarget);
+        if (fa.elapsed >= 1.45) {
+          fa.phase = 'return';
+          fa.elapsed = 0;
+        }
+      } else {
+        const u = smooth(Math.min(1, fa.elapsed / 0.65));
+        this.camera.position.lerpVectors(fa.focusCamPos, fa.savedCamPos, u);
+        this.controls.target.lerpVectors(fa.focusTarget, fa.savedTarget, u);
+        if (fa.elapsed >= 0.65) {
+          this.camera.position.copy(fa.savedCamPos);
+          this.controls.target.copy(fa.savedTarget);
+          this.focusAnim = null;
+        }
+      }
+      this.camera.lookAt(this.controls.target);
+    } else if (!this.adventure.isExploreMode()) {
       this.controls.update();
     }
-    this.adventure.update(dt, elapsed, this.camera, this.controls.target);
 
+    this.adventure.update(dt, elapsed, this.camera, this.controls.target);
+    this.classroomAnatomy?.update(dt, elapsed);
     this.animator.update(dt, (id) => this.visuals.get(id)?.group);
 
     if (this.dustMotes && this.dustMotes.visible && this.graphicsQuality === 'high') {
@@ -644,6 +761,39 @@ export class LabSceneManager {
     }
 
     if (this.latestState) {
+      // Smooth continuous kinematic cart rolling & mounted object carry (no teleport!)
+      let cartMoved = false;
+      for (const obj of this.latestState.objects) {
+        if (obj.type === 'cart') {
+          const targetM = obj.meta.position_m ?? 0;
+          const curM = this.visualCartPos_m.get(obj.id) ?? targetM;
+          const diff = targetM - curM;
+          if (Math.abs(diff) > 0.0005) {
+            const stepSpeed = Math.max(0.42, Math.abs(diff) * 2.1);
+            const nextM = curM + Math.sign(diff) * Math.min(Math.abs(diff), stepSpeed * dt);
+            this.visualCartPos_m.set(obj.id, nextM);
+            cartMoved = true;
+          } else if (curM !== targetM) {
+            this.visualCartPos_m.set(obj.id, targetM);
+            cartMoved = true;
+          }
+          const cVis = this.visuals.get(obj.id);
+          if (cVis) cVis.group.userData.visualCartDist_m = this.visualCartPos_m.get(obj.id) ?? targetM;
+        }
+      }
+
+      if (cartMoved) {
+        for (const obj of this.latestState.objects) {
+          if (obj.type === 'cart' || obj.containerId) {
+            if (this.animator.isAnimatingActor(obj.id) || this.draggingId === obj.id) continue;
+            const vis = this.visuals.get(obj.id);
+            if (!vis) continue;
+            const wp = this.computeWorldPosition(obj, this.latestState.objects);
+            vis.group.position.set(wp.x, wp.y, wp.z);
+          }
+        }
+      }
+
       for (const obj of this.latestState.objects) {
         const vis = this.visuals.get(obj.id);
         vis?.update(obj, elapsed, this.lowSpec);
@@ -664,6 +814,7 @@ export class LabSceneManager {
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.adventure.dispose();
+    this.classroomAnatomy?.dispose();
     this.animator.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();

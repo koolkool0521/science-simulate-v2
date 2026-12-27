@@ -330,7 +330,28 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       group.add(badgeMesh);
     }
 
+    // Floating live liquid rise measurement badge (shown during pouring / filling!)
+    const volBadgeGeo = track(new THREE.PlaneGeometry(0.24, 0.068));
+    const volBadgeMat = track(
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.96, side: THREE.DoubleSide, depthTest: false })
+    );
+    const volBadge = new THREE.Mesh(volBadgeGeo, volBadgeMat);
+    volBadge.position.set(0, height + 0.085, 0);
+    volBadge.visible = false;
+    group.add(volBadge);
+
+    let displayedWater_g = -1;
+    let displayedOil_g = -1;
+    let lastTargetWater_g = -1;
+    let lastDelta_mL = 0;
+    let badgeShowUntil = 0;
+    let lastVolBadgeText = '';
+    let prevT = 0;
+
     updateFn = (o, t, lowSpec) => {
+      const dt = prevT > 0 ? Math.min(0.08, Math.max(0.001, t - prevT)) : 0.016;
+      prevT = t;
+
       const waterAndAq = o.contents
         .filter((c) => c.phase === 'liquid' || c.phase === 'aqueous')
         .reduce((s, c) => s + c.mass_g, 0);
@@ -340,10 +361,56 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
         .filter((c) => (c.speciesId === 'NaCl' || c.speciesId === 'C12H22O11') && c.phase === 'solid')
         .reduce((s, c) => s + c.mass_g, 0);
 
+      // Initialize cleanly on first frame, then smoothly interpolate liquid rise/fall (~1.3s pour!)
+      if (displayedWater_g < 0) {
+        displayedWater_g = waterAndAq;
+        displayedOil_g = oilMass;
+        lastTargetWater_g = waterAndAq;
+      } else {
+        if (Math.abs(waterAndAq - lastTargetWater_g) > 0.25) {
+          lastDelta_mL = waterAndAq - lastTargetWater_g;
+          lastTargetWater_g = waterAndAq;
+          badgeShowUntil = t + 2.6;
+        }
+        const diff = waterAndAq - displayedWater_g;
+        const pourSpeed = Math.max(12, Math.abs(diff) * 1.45);
+        if (Math.abs(diff) > 0.05) {
+          displayedWater_g += Math.sign(diff) * Math.min(Math.abs(diff), pourSpeed * dt);
+        } else {
+          displayedWater_g = waterAndAq;
+        }
+
+        const oilDiff = oilMass - displayedOil_g;
+        if (Math.abs(oilDiff) > 0.05) {
+          displayedOil_g += Math.sign(oilDiff) * Math.min(Math.abs(oilDiff), Math.max(10, Math.abs(oilDiff) * 1.5) * dt);
+        } else {
+          displayedOil_g = oilMass;
+        }
+      }
+
+      const isRising = Math.abs(waterAndAq - displayedWater_g) > 0.15;
+      if (isRising || t < badgeShowUntil) {
+        volBadge.visible = true;
+        const sign = lastDelta_mL >= 0 ? '+' : '';
+        const arrow = lastDelta_mL >= 0 ? '↑' : '↓';
+        const txt = `${sign}${lastDelta_mL.toFixed(1)}mL ${arrow} (${displayedWater_g.toFixed(1)}mL)`;
+        if (txt !== lastVolBadgeText) {
+          lastVolBadgeText = txt;
+          const oldMap = volBadgeMat.map;
+          volBadgeMat.map = track(
+            makeCanvasLabelTexture([txt], lastDelta_mL >= 0 ? '#0d47a1' : '#37474f', '#ffffff', 320, 82)
+          );
+          volBadgeMat.needsUpdate = true;
+          oldMap?.dispose();
+        }
+      } else {
+        volBadge.visible = false;
+      }
+
       const cap = Math.max(o.capacity_mL, 50);
-      const liqFrac = Math.min(0.88, waterAndAq / cap);
+      const liqFrac = Math.min(0.88, displayedWater_g / cap);
       const liqH = liqFrac * height;
-      if (waterAndAq > 0.2) {
+      if (displayedWater_g > 0.2) {
         liquidMesh.visible = true;
         liquidMesh.scale.set(1, Math.max(0.008, liqH), 1);
         liquidMesh.position.y = 0.009 + Math.max(0.008, liqH) / 2;
@@ -376,8 +443,8 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
         }
       });
 
-      if (oilMass > 0.2) {
-        const oilH = Math.min(0.28, oilMass / cap) * height;
+      if (displayedOil_g > 0.2) {
+        const oilH = Math.min(0.28, displayedOil_g / cap) * height;
         oilMesh.visible = true;
         oilMesh.scale.set(1, Math.max(0.008, oilH), 1);
         oilMesh.position.y = 0.009 + liqH + Math.max(0.008, oilH) / 2;
@@ -456,12 +523,31 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     }
     group.add(fallbackGroup);
 
-    loadScultaModel(group, '/models/dynamics-cart.glb', 1.25, fallbackGroup);
+    let scultaWheelGroup: THREE.Object3D[] = [];
+    loadScultaModel(group, '/models/dynamics-cart.glb', 1.25, fallbackGroup, (root) => {
+      root.traverse((ch) => {
+        const nm = ch.name.toLowerCase();
+        if (nm.includes('wheel') || nm.includes('hub')) {
+          scultaWheelGroup.push(ch);
+        }
+      });
+    });
 
+    let lastDist = 0;
     updateFn = (o) => {
-      const dist = o.meta.position_m ?? 0;
+      const dist = (group.userData.visualCartDist_m as number | undefined) ?? (o.meta.position_m ?? 0);
       wheels.forEach((w) => {
         w.rotation.y = -dist / 0.032;
+      });
+      if (Math.abs(dist - lastDist) > 0.0001) {
+        lastDist = dist;
+        // Subtle chassis micro-vibration on rolling track
+        group.rotation.z = Math.sin(dist * 38) * 0.008;
+      } else {
+        group.rotation.z *= 0.85;
+      }
+      scultaWheelGroup.forEach((w) => {
+        w.visible = true;
       });
     };
   } else if (obj.type === 'scale') {

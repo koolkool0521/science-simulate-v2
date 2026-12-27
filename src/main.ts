@@ -385,6 +385,54 @@ const hud = new HudController(appRoot, {
     sceneA.pickUpAdventureTool(tool);
     hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
     refreshAll(false);
+  },
+  onOpenLivingAnatomy: () => {
+    activeRoomTab = 'D';
+    hud.setRoomTab('D');
+    engineD.execute({ action: 'set_view', viewMode: 'anatomy_health' });
+    sceneD?.focusAnatomyView();
+    refreshAll(false);
+  },
+  anatomyActions: {
+    getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
+    getLayers: () =>
+      sceneD?.getAnatomyLayerState() ?? {
+        skin: true,
+        skeleton: true,
+        muscles: true,
+        circulatory: true,
+        respiratory: true,
+        digestive: true,
+        excretory: true,
+        nervous: true
+      },
+    onToggleLayer: (layer, visible) => {
+      sceneD?.setAnatomyLayer(layer, visible);
+      refreshAll(false);
+    },
+    onMuscleCommand: (cmd) => {
+      sceneD?.setAnatomyMuscleCommand(cmd);
+      if (cmd === 'flex_arm') engineD.execute({ action: 'set_elbow', angle_deg: 125 });
+      else if (cmd === 'extend_arm') engineD.execute({ action: 'set_elbow', angle_deg: 10 });
+      refreshAll(false);
+    },
+    onActivityMode: (mode) => {
+      sceneD?.setAnatomyActivity(mode);
+      engineD.execute({ action: 'set_diaphragm', pull_pct: mode === 'exercise' ? 85 : 30 });
+      refreshAll(false);
+    },
+    onDigestiveTrace: () => {
+      sceneD?.startAnatomyDigestiveTrace();
+      refreshAll(false);
+    },
+    onNerveReflex: () => {
+      sceneD?.triggerAnatomyNerveReflex();
+      refreshAll(false);
+    },
+    onSelectOrgan: (organId) => {
+      sceneD?.selectAnatomyOrgan(organId);
+      refreshAll(false);
+    }
   }
 });
 
@@ -503,6 +551,12 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
       sceneA.focusSelected();
       hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
       refreshAll(false);
+    } else if (station.kind === 'anatomy_stand') {
+      activeRoomTab = 'D';
+      hud.setRoomTab('D');
+      engineD.execute({ action: 'set_view', viewMode: 'anatomy_health' });
+      sceneD?.focusAnatomyView();
+      refreshAll(false);
     }
   }
 });
@@ -532,7 +586,9 @@ sceneB = new EarthSceneManager(hud.getEarthCanvasHost(), {
   }
 });
 
-sceneD = new LifeSceneManager(hud.getLifeCanvasHost());
+sceneD = new LifeSceneManager(hud.getLifeCanvasHost(), () => {
+  refreshAll(false);
+});
 
 // Default to High-Quality Studio Mode across all 4 labs!
 sceneA.setGraphicsQuality('high');
