@@ -522,6 +522,20 @@ const hud = new HudController(appRoot, {
     },
     onSetManifestReaction: (mode, colorHex) => {
       sceneA?.setSelectedManifestReaction(mode, colorHex);
+    },
+    onTriggerManifestGlbAction: (actionId) => {
+      const msg = sceneA?.triggerSelectedManifestGlbAction(actionId);
+      if (msg) {
+        const st = engineA.getState();
+        st.statusLog.unshift({
+          id: `glb-${Date.now()}`,
+          tick: st.tick,
+          severity: 'info',
+          code: 'GLB_ACTION',
+          message: msg
+        });
+        refreshAll(false);
+      }
     }
   }
 });

@@ -749,4 +749,18 @@ test('E4: Container tipping spill empties contents, conserves total mass, and lo
   assert.ok(spillRes.state.mistakes.some((m) => m.code === 'HAZARD_REAGENT_SPILL'));
 });
 
+import fs from 'node:fs';
+import { getGlbActionsForAsset } from '../src/render/GlbActionController.ts';
+
+test('E5: All 25 external GLB models exist on disk and expose interactive 3D actions', () => {
+  const manifest = JSON.parse(fs.readFileSync('src/data/assetsManifest.json', 'utf8'));
+  const glbs = manifest.assets.filter((a: { type: string }) => a.type === 'glb');
+  assert.equal(glbs.length, 25);
+  for (const g of glbs) {
+    assert.equal(fs.existsSync(`public${g.filePath}`), true, `Missing GLB file: public${g.filePath}`);
+    const acts = getGlbActionsForAsset(g.id);
+    assert.ok(acts.length > 0, `Missing interactive 3D action for GLB: ${g.id}`);
+  }
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

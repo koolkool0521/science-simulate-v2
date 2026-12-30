@@ -58,6 +58,7 @@ export interface ManifestUiActions {
   onSetManifestLiquid: (fraction: number, colorHex: number) => void;
   onSetManifestTemp: (tempC: number) => void;
   onSetManifestReaction: (mode: ReactionParticleMode | null, colorHex?: number) => void;
+  onTriggerManifestGlbAction?: (actionId: string) => void;
 }
 
 export interface HudCallbacks {
@@ -913,6 +914,8 @@ export class HudController {
     const hasLiquidCtrl = Boolean(selectedInst?.proceduralCtrl?.setLiquid);
     const hasTempCtrl = Boolean(selectedInst?.proceduralCtrl?.setTemperatureC);
     const hasReactionCtrl = Boolean(selectedInst?.proceduralCtrl?.setReactionEffect);
+    const glbActions = selectedInst?.glbCtrl?.getActions() ?? [];
+    const hasGlbActions = glbActions.length > 0;
 
     return `
       <div class="card" id="manifest-drawer-card" style="background:linear-gradient(180deg,#ffffff,#f3f8ff);border-color:#93c5fd">
@@ -971,10 +974,25 @@ export class HudController {
                   .join('')}
               </div>
               ${
-                selectedInst && (hasLiquidCtrl || hasTempCtrl || hasReactionCtrl)
+                selectedInst && (hasLiquidCtrl || hasTempCtrl || hasReactionCtrl || hasGlbActions)
                   ? `
                 <div style="margin-top:8px;padding:8px;border-radius:10px;background:#eef6ff;border:1px solid #bfdbfe;display:flex;flex-direction:column;gap:6px">
-                  <div style="font-size:12px;font-weight:800;color:#1d4ed8">🎛️ 선택 교구 제어: ${selectedInst.entry.name}</div>
+                  <div style="font-size:12px;font-weight:800;color:#1d4ed8">🎛️ 선택 교구 동작 · 제어: ${selectedInst.entry.name}</div>
+                  ${
+                    hasGlbActions
+                      ? `
+                    <div style="display:flex;gap:5px;flex-wrap:wrap">
+                      ${glbActions
+                        .map((act) => {
+                          const isOn = selectedInst.glbCtrl?.isActionActive(act.id) ?? false;
+                          return `<button type="button" class="btn sm ${isOn ? 'active' : 'primary'}" data-manifest-glb-action="${act.id}" style="font-size:12px;padding:5px 10px">
+                            ${act.icon} ${act.labelKo}${act.toggle ? (isOn ? ' (ON)' : ' (OFF)') : ''}
+                          </button>`;
+                        })
+                        .join('')}
+                    </div>`
+                      : ''
+                  }
                   ${
                     hasLiquidCtrl
                       ? `
@@ -1096,6 +1114,13 @@ export class HudController {
     tempRange?.addEventListener('input', () => {
       this.manifestTempC = Number(tempRange.value);
       ma.onSetManifestTemp(this.manifestTempC);
+    });
+
+    el.querySelectorAll('[data-manifest-glb-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actionId = btn.getAttribute('data-manifest-glb-action');
+        if (actionId) ma.onTriggerManifestGlbAction?.(actionId);
+      });
     });
   }
 

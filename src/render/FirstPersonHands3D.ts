@@ -67,24 +67,48 @@ export class FirstPersonHands3D {
     const wristPivot = new THREE.Group();
     root.add(wristPivot);
 
-    const skinMat = this.track(new THREE.MeshStandardMaterial({ color: 0xf7cbb0, roughness: 0.45 }));
-    const coatMat = this.track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.52 }));
-    const cuffMat = this.track(new THREE.MeshStandardMaterial({ color: 0x38b2ac, roughness: 0.5 }));
+    const skinMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfbd3b8,
+        roughness: 0.42,
+        sheen: 0.42,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color(0xffb59b),
+        clearcoat: 0.06
+      })
+    );
+    const coatMat = this.track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfbfdff,
+        roughness: 0.48,
+        sheen: 0.35,
+        sheenColor: new THREE.Color(0xdbeafe)
+      })
+    );
+    const cuffMat = this.track(new THREE.MeshPhysicalMaterial({ color: 0x38b2ac, roughness: 0.46, clearcoat: 0.12 }));
 
     // Forearm with crisp white lab-coat sleeve extending backward toward the student (+Z in hand local space)
-    const sleeve = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.036, 0.044, 0.30, 14)), coatMat);
+    const sleeve = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.036, 0.044, 0.30, 18)), coatMat);
     sleeve.rotation.x = Math.PI / 2;
     sleeve.position.set(0, -0.008, 0.21);
     sleeve.castShadow = true;
     wristPivot.add(sleeve);
 
-    const mintCuff = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.034, 0.035, 0.025, 14)), cuffMat);
+    const mintCuff = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.034, 0.035, 0.025, 18)), cuffMat);
     mintCuff.rotation.x = Math.PI / 2;
     mintCuff.position.set(0, -0.006, 0.068);
     wristPivot.add(mintCuff);
 
-    // Sculpted palm (extends forward toward -Z so fingertips reach target cleanly!)
-    const palm = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.072, 0.024, 0.082)), skinMat);
+    const cuffBtn = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(0.005, 10, 8)),
+      this.track(new THREE.MeshPhysicalMaterial({ color: 0xf59f00, metalness: 0.7, roughness: 0.25 }))
+    );
+    cuffBtn.position.set(side * 0.032, 0.006, 0.072);
+    wristPivot.add(cuffBtn);
+
+    // Smooth sculpted palm cushion (extends forward toward -Z so fingertips reach target cleanly!)
+    const palm = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.042, 18, 14)), skinMat);
+    palm.scale.set(0.92, 0.36, 1.04);
     palm.position.set(0, 0, 0.01);
     palm.castShadow = true;
     wristPivot.add(palm);

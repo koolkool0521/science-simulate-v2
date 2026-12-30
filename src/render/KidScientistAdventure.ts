@@ -68,6 +68,9 @@ export class KidScientistAdventure {
   private rightArm!: THREE.Mesh;
   private leftLeg!: THREE.Mesh;
   private rightLeg!: THREE.Mesh;
+  private headGroup!: THREE.Group;
+  private eyeGroups: THREE.Group[] = [];
+  private blinkTimer = 2.6;
   private carryAnchor = new THREE.Group();
   private carriedMesh: THREE.Object3D | null = null;
   private walkRing: THREE.Mesh;
@@ -111,123 +114,291 @@ export class KidScientistAdventure {
   }
 
   private buildKidAvatar(): void {
-    this.avatarRoot.position.set(0.05, this.floorY, 1.55);
+    this.avatarRoot.position.set(0.05, this.floorY, 1.95);
     this.avatarRoot.rotation.y = Math.PI;
     this.root.add(this.avatarRoot);
     this.avatarRoot.add(this.bodyPivot);
 
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xfad3b5, roughness: 0.42 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x2a1d15, roughness: 0.55 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x38b2ac, roughness: 0.48 });
+    // Soft ambient occlusion ground contact shadow directly beneath sneakers!
+    const shCanvas = document.createElement('canvas');
+    shCanvas.width = 64;
+    shCanvas.height = 64;
+    const sctx = shCanvas.getContext('2d')!;
+    const sgrad = sctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    sgrad.addColorStop(0, 'rgba(15, 23, 42, 0.45)');
+    sgrad.addColorStop(0.65, 'rgba(15, 23, 42, 0.16)');
+    sgrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    sctx.fillStyle = sgrad;
+    sctx.fillRect(0, 0, 64, 64);
+    const groundShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.62, 0.62),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shCanvas), transparent: true, depthWrite: false })
+    );
+    groundShadow.rotation.x = -Math.PI / 2;
+    groundShadow.position.y = 0.008;
+    this.avatarRoot.add(groundShadow);
 
-    // Mint collared shirt visible inside lab coat
-    const innerShirt = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.30, 8, 14), shirtMat);
-    innerShirt.position.set(0, 0.58, 0.032);
+    // High-Craft Pixar/Nintendo-inspired Studio PBR materials (soft sheen + clearcoat!)
+    const skinMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfcd7bd,
+      roughness: 0.44,
+      sheen: 0.45,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0xffb8a0),
+      clearcoat: 0.08
+    });
+    const hairMat = new THREE.MeshPhysicalMaterial({
+      color: 0x2c1e16,
+      roughness: 0.36,
+      clearcoat: 0.32,
+      clearcoatRoughness: 0.38,
+      sheen: 0.35,
+      sheenColor: new THREE.Color(0x6b4b38)
+    });
+    const shirtMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38b2ac,
+      roughness: 0.52,
+      sheen: 0.35
+    });
+    const coatMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfbfdff,
+      roughness: 0.46,
+      sheen: 0.4,
+      sheenColor: new THREE.Color(0xdbeafe),
+      clearcoat: 0.06
+    });
+
+    // Inner mint science shirt
+    const innerShirt = new THREE.Mesh(new THREE.CapsuleGeometry(0.138, 0.30, 12, 20), shirtMat);
+    innerShirt.position.set(0, 0.58, 0.036);
     this.bodyPivot.add(innerShirt);
 
-    // White science lab coat torso
-    const coat = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.18, 0.34, 8, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf9fbff, roughness: 0.42 })
-    );
-    coat.position.set(0, 0.56, -0.008);
+    // Tailored white lab coat torso + open lapels + collar + buttons + pockets!
+    const coat = new THREE.Mesh(new THREE.CapsuleGeometry(0.178, 0.34, 12, 22), coatMat);
+    coat.position.set(0, 0.56, -0.006);
     coat.castShadow = true;
     this.bodyPivot.add(coat);
 
-    // Gold name tag on lab coat chest
-    const nameTag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.085, 0.045, 0.014),
-      new THREE.MeshStandardMaterial({ color: 0xffca28, roughness: 0.35, metalness: 0.3 })
+    // Lab coat flared lower hem skirt
+    const coatHem = new THREE.Mesh(new THREE.CylinderGeometry(0.176, 0.212, 0.22, 24, 1, false), coatMat);
+    coatHem.position.set(0, 0.36, -0.006);
+    coatHem.castShadow = true;
+    this.bodyPivot.add(coatHem);
+
+    // Coat collar & V-lapels
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.022, 12, 22), coatMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0.80, 0.01);
+    this.bodyPivot.add(collar);
+    for (const sx of [-1, 1]) {
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.14, 0.018), coatMat);
+      lapel.position.set(sx * 0.072, 0.72, 0.148);
+      lapel.rotation.z = -sx * 0.28;
+      lapel.rotation.y = sx * 0.22;
+      this.bodyPivot.add(lapel);
+    }
+
+    // 3 pearl coat buttons + two pockets (with mini red pen & test tube!)
+    const buttonMat = new THREE.MeshPhysicalMaterial({ color: 0xe2e8f0, roughness: 0.22, clearcoat: 0.8 });
+    for (let i = 0; i < 3; i++) {
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), buttonMat);
+      btn.position.set(0.022, 0.62 - i * 0.075, 0.175);
+      this.bodyPivot.add(btn);
+    }
+    for (const sx of [-1, 1]) {
+      const pkt = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.085, 0.018), coatMat);
+      pkt.position.set(sx * 0.105, 0.44, 0.165);
+      pkt.rotation.y = sx * 0.32;
+      this.bodyPivot.add(pkt);
+    }
+    const pocketPen = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.006, 0.006, 0.065, 10),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3 })
     );
-    nameTag.position.set(0.10, 0.67, 0.145);
+    pocketPen.position.set(-0.10, 0.49, 0.168);
+    pocketPen.rotation.z = 0.14;
+    this.bodyPivot.add(pocketPen);
+
+    // Gold name badge on coat chest
+    const nameTag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.044, 0.014),
+      new THREE.MeshPhysicalMaterial({ color: 0xffca28, roughness: 0.25, metalness: 0.35, clearcoat: 0.6 })
+    );
+    nameTag.position.set(0.105, 0.67, 0.155);
+    nameTag.rotation.y = 0.35;
     this.bodyPivot.add(nameTag);
 
-    // Cute orange backpack with front pocket
+    // Cute sculpted orange backpack with rounded front pouch
     const pack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.26, 0.28, 0.13),
-      new THREE.MeshStandardMaterial({ color: 0xff922b, roughness: 0.45 })
+      new THREE.BoxGeometry(0.25, 0.27, 0.125),
+      new THREE.MeshPhysicalMaterial({ color: 0xff922b, roughness: 0.45, clearcoat: 0.15 })
     );
-    pack.position.set(0, 0.58, -0.17);
+    pack.position.set(0, 0.58, -0.175);
     pack.castShadow = true;
     this.bodyPivot.add(pack);
     const pocket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.19, 0.11, 0.04),
-      new THREE.MeshStandardMaterial({ color: 0xfcc419, roughness: 0.45 })
+      new THREE.BoxGeometry(0.185, 0.11, 0.042),
+      new THREE.MeshPhysicalMaterial({ color: 0xfcc419, roughness: 0.42, clearcoat: 0.15 })
     );
     pocket.position.set(0, 0.52, -0.245);
     this.bodyPivot.add(pocket);
 
-    // Neck + Head + Ears + Eyes + Rosy Cheeks
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.08, 12), skinMat);
-    neck.position.y = 0.85;
+    // Neck + Expressive Sculpted Head Group (supports subtle look-at & blinking!)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.085, 16), skinMat);
+    neck.position.y = 0.855;
     this.bodyPivot.add(neck);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.185, 20, 16), skinMat);
-    head.position.y = 1.03;
-    head.castShadow = true;
-    this.bodyPivot.add(head);
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, 1.04, 0);
+    this.bodyPivot.add(this.headGroup);
 
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.15 });
-    const cheekMat = new THREE.MeshStandardMaterial({ color: 0xf79d99, roughness: 0.5 });
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.188, 28, 22), skinMat);
+    head.scale.set(1.0, 0.98, 0.96);
+    head.castShadow = true;
+    this.headGroup.add(head);
+
+    // Cute small sculpted nose + joyful smile arc
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), skinMat);
+    nose.position.set(0, -0.012, 0.182);
+    this.headGroup.add(nose);
+
+    const smileCurve = new THREE.TorusGeometry(0.032, 0.0055, 8, 16, Math.PI * 0.72);
+    const smile = new THREE.Mesh(
+      smileCurve,
+      new THREE.MeshStandardMaterial({ color: 0xc95b54, roughness: 0.4 })
+    );
+    smile.position.set(0, -0.046, 0.168);
+    smile.rotation.z = Math.PI * 1.14;
+    this.headGroup.add(smile);
+
+    // Layered expressive Pixar-style eyes (white sclera + chestnut iris + black pupil + twin catchlights!) + eyebrows
+    const scleraMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.12, clearcoat: 0.9 });
+    const irisMat = new THREE.MeshPhysicalMaterial({ color: 0x4a2c18, roughness: 0.15, clearcoat: 1.0 });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0f1116 });
+    const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const cheekMat = new THREE.MeshStandardMaterial({ color: 0xff8a80, roughness: 0.65, transparent: true, opacity: 0.52 });
+
+    this.eyeGroups = [];
     for (const sx of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 10), skinMat);
-      ear.scale.set(0.7, 1.1, 0.6);
-      ear.position.set(sx * 0.175, 1.02, 0);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), eyeMat);
-      eye.position.set(sx * 0.068, 1.045, 0.162);
-      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), cheekMat);
-      cheek.scale.set(1.2, 0.65, 0.5);
-      cheek.position.set(sx * 0.102, 0.995, 0.148);
-      this.bodyPivot.add(ear, eye, cheek);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), skinMat);
+      ear.scale.set(0.68, 1.08, 0.58);
+      ear.position.set(sx * 0.182, -0.01, -0.005);
+      this.headGroup.add(ear);
+
+      const eyeGrp = new THREE.Group();
+      eyeGrp.position.set(sx * 0.068, 0.018, 0.162);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.028, 14, 12), scleraMat);
+      sclera.scale.set(0.95, 1.12, 0.58);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.020, 14, 12), irisMat);
+      iris.scale.set(0.92, 1.08, 0.45);
+      iris.position.set(0, -0.002, 0.012);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 10), pupilMat);
+      pupil.scale.set(0.92, 1.05, 0.35);
+      pupil.position.set(0, -0.002, 0.019);
+      const glintBig = new THREE.Mesh(new THREE.SphereGeometry(0.0052, 8, 8), glintMat);
+      glintBig.position.set(0.0065, 0.008, 0.023);
+      const glintSmall = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 8, 8), glintMat);
+      glintSmall.position.set(-0.005, -0.006, 0.023);
+      eyeGrp.add(sclera, iris, pupil, glintBig, glintSmall);
+      this.headGroup.add(eyeGrp);
+      this.eyeGroups.push(eyeGrp);
+
+      // Expressive curved eyebrow
+      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.032, 6, 8), hairMat);
+      brow.rotation.z = Math.PI / 2 - sx * 0.14;
+      brow.position.set(sx * 0.068, 0.064, 0.165);
+      this.headGroup.add(brow);
+
+      // Soft rosy cheek blush
+      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), cheekMat);
+      cheek.scale.set(1.25, 0.62, 0.4);
+      cheek.position.set(sx * 0.105, -0.032, 0.15);
+      this.headGroup.add(cheek);
     }
 
-    // Hair cap
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.198, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    // Layered sculpted hair (main dome + curved forehead bangs + side locks + bouncy top ahoge tuft!)
+    const hairDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.202, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.62),
       hairMat
     );
-    hair.position.set(0, 1.07, -0.02);
-    this.bodyPivot.add(hair);
+    hairDome.position.set(0, 0.026, -0.018);
+    hairDome.castShadow = true;
+    this.headGroup.add(hairDome);
 
-    // Bright teal science goggles on forehead
-    const goggles = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.085, 0.09),
-      new THREE.MeshStandardMaterial({
-        color: 0x22c3e8,
-        roughness: 0.15,
-        metalness: 0.25,
-        emissive: 0x0b6b88,
-        emissiveIntensity: 0.35
-      })
-    );
-    goggles.position.set(0, 1.12, 0.16);
-    this.bodyPivot.add(goggles);
+    const bangAngles = [-0.52, -0.26, 0.0, 0.26, 0.52];
+    for (let i = 0; i < bangAngles.length; i++) {
+      const ang = bangAngles[i];
+      const bang = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.052, 8, 10), hairMat);
+      bang.position.set(Math.sin(ang) * 0.155, 0.105 - Math.abs(ang) * 0.025, Math.cos(ang) * 0.162);
+      bang.rotation.x = 0.42;
+      bang.rotation.z = -ang * 0.65;
+      this.headGroup.add(bang);
+    }
+    const hairTuft = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.078, 12), hairMat);
+    hairTuft.position.set(0.02, 0.228, 0.01);
+    hairTuft.rotation.z = -0.35;
+    this.headGroup.add(hairTuft);
 
-    // Limbs + Hands + Sneakers
-    const armGeo = new THREE.CapsuleGeometry(0.052, 0.20, 6, 10);
-    const armMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.5 });
-    this.leftArm = new THREE.Mesh(armGeo, armMat);
+    // High-craft reflective Physical-Glass Science Goggles resting on forehead!
+    const goggleRimMat = new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, roughness: 0.25, clearcoat: 0.85 });
+    const goggleLensMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdff7ff,
+      transmission: 0.82,
+      ior: 1.5,
+      roughness: 0.05,
+      thickness: 0.015,
+      transparent: true,
+      opacity: 0.92
+    });
+    for (const sx of [-1, 1]) {
+      const gRim = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.011, 12, 22), goggleRimMat);
+      gRim.position.set(sx * 0.056, 0.115, 0.168);
+      gRim.rotation.y = sx * 0.22;
+      gRim.rotation.x = -0.25;
+      const gLens = new THREE.Mesh(new THREE.CircleGeometry(0.041, 20), goggleLensMat);
+      gLens.position.set(sx * 0.056, 0.115, 0.172);
+      gLens.rotation.y = sx * 0.22;
+      gLens.rotation.x = -0.25;
+      this.headGroup.add(gRim, gLens);
+    }
+    const gBridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.016, 0.016), goggleRimMat);
+    gBridge.position.set(0, 0.115, 0.175);
+    this.headGroup.add(gBridge);
+
+    // Articulated Limbs + Sculpted Hands + Detailed Sneakers (with white rubber soles & toe caps!)
+    const armGeo = new THREE.CapsuleGeometry(0.052, 0.21, 10, 14);
+    this.leftArm = new THREE.Mesh(armGeo, coatMat);
     this.leftArm.position.set(-0.24, 0.58, 0);
-    this.rightArm = new THREE.Mesh(armGeo, armMat);
+    this.rightArm = new THREE.Mesh(armGeo, coatMat);
     this.rightArm.position.set(0.24, 0.58, 0);
+    const cuffAccentMat = new THREE.MeshPhysicalMaterial({ color: 0x38b2ac, roughness: 0.45 });
     for (const arm of [this.leftArm, this.rightArm]) {
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), skinMat);
-      hand.position.y = -0.15;
-      arm.add(hand);
+      arm.castShadow = true;
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.046, 0.024, 14), cuffAccentMat);
+      cuff.position.y = -0.115;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 12), skinMat);
+      hand.position.y = -0.158;
+      arm.add(cuff, hand);
     }
     this.bodyPivot.add(this.leftArm, this.rightArm);
 
-    const legGeo = new THREE.CapsuleGeometry(0.06, 0.18, 6, 10);
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x2c4a73, roughness: 0.65 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf05438, roughness: 0.45 });
+    const legGeo = new THREE.CapsuleGeometry(0.06, 0.18, 10, 14);
+    const legMat = new THREE.MeshPhysicalMaterial({ color: 0x26446b, roughness: 0.62, sheen: 0.25 });
+    const shoeMat = new THREE.MeshPhysicalMaterial({ color: 0xf05438, roughness: 0.36, clearcoat: 0.25 });
+    const soleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
     this.leftLeg = new THREE.Mesh(legGeo, legMat);
     this.leftLeg.position.set(-0.09, 0.21, 0);
     this.rightLeg = new THREE.Mesh(legGeo, legMat);
     this.rightLeg.position.set(0.09, 0.21, 0);
     for (const leg of [this.leftLeg, this.rightLeg]) {
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.17), shoeMat);
-      shoe.position.set(0, -0.15, 0.03);
-      leg.add(shoe);
+      leg.castShadow = true;
+      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.085, 8, 12), shoeMat);
+      shoe.rotation.x = Math.PI / 2;
+      shoe.scale.set(1.15, 1.0, 0.78);
+      shoe.position.set(0, -0.145, 0.035);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.022, 0.165), soleMat);
+      sole.position.set(0, -0.175, 0.032);
+      leg.add(shoe, sole);
     }
     this.bodyPivot.add(this.leftLeg, this.rightLeg);
 
@@ -546,6 +717,20 @@ export class KidScientistAdventure {
       const armRot = this.carried ? -0.95 : 0;
       this.leftArm.rotation.x = armRot;
       this.rightArm.rotation.x = armRot;
+    }
+
+    // Natural automatic blinking & gentle curious head tilt!
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= -0.14) {
+      this.blinkTimer = 2.8 + Math.random() * 2.4;
+    }
+    const blinkScaleY = this.blinkTimer < 0 ? 0.12 : 1.0;
+    for (const eg of this.eyeGroups) {
+      eg.scale.y = THREE.MathUtils.lerp(eg.scale.y, blinkScaleY, Math.min(1, dt * 28));
+    }
+    if (this.headGroup) {
+      this.headGroup.rotation.z = Math.sin(elapsed * 1.4) * 0.035;
+      this.headGroup.rotation.y = Math.sin(elapsed * 0.8) * 0.06;
     }
 
     // Smooth third-person classroom adventure camera following the Kid Scientist in expanded classroom!

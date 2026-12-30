@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import rawManifest from '../data/assetsManifest.json';
+import { GlbActionController } from './GlbActionController.ts';
 import { createProceduralApparatus, type ProceduralApparatusController } from './ProceduralApparatusLibrary.ts';
 import { addToonOutline, createToonMaterial, TABLE_TOP_Y } from './ToonMaterials.ts';
 
@@ -34,6 +35,7 @@ export interface SpawnedManifestInstance {
   group: THREE.Group;
   isPlaceholder: boolean;
   proceduralCtrl?: ProceduralApparatusController;
+  glbCtrl?: GlbActionController;
   partLabelObj?: CSS2DObject;
   highlightedMesh?: THREE.Mesh;
   highlightedOriginalEmissive?: number;
@@ -153,9 +155,41 @@ export class AssetManager {
       if (mesh.isMesh) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        // High-craft Studio PBR material enhancement: rich environment reflection + subtle clearcoat on sleek lab tools!
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          if (std && 'envMapIntensity' in std) {
+            std.envMapIntensity = 1.25;
+            if (std.roughness !== undefined && std.roughness < 0.55) {
+              std.roughness = Math.max(0.06, std.roughness * 0.88);
+            }
+          }
+        }
       }
     });
-    addToonOutline(model, 1.022, 0x263238);
+
+    // Subtle soft ambient occlusion contact shadow disk resting directly on TABLE_TOP_Y!
+    const contactR = Math.max(0.045, Math.min(0.16, Math.max(size.x * scaleFactor, size.z * scaleFactor) * 0.58));
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = 64;
+    shadowCanvas.height = 64;
+    const sctx = shadowCanvas.getContext('2d')!;
+    const grad = sctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(10, 18, 28, 0.42)');
+    grad.addColorStop(0.6, 'rgba(10, 18, 28, 0.16)');
+    grad.addColorStop(1, 'rgba(10, 18, 28, 0)');
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 64, 64);
+    const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+    const contactDisk = new THREE.Mesh(
+      new THREE.PlaneGeometry(contactR * 2, contactR * 2),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+    );
+    contactDisk.rotation.x = -Math.PI / 2;
+    contactDisk.position.set(0, TABLE_TOP_Y + 0.0015, 0);
+    contactDisk.raycast = () => {};
+    model.add(contactDisk);
   }
 
   private buildSafePlaceholder(entry: ManifestAssetEntry): THREE.Group {
@@ -252,6 +286,7 @@ export class AssetManager {
           }
         });
         wrapper.add(cloned);
+        const glbCtrl = new GlbActionController(entry.id, wrapper, cloned);
         this.readiness.set(entry.id, 'glb_ready');
         this.onReadinessChange?.();
         return {
@@ -259,7 +294,8 @@ export class AssetManager {
           assetId: entry.id,
           entry,
           group: wrapper,
-          isPlaceholder: false
+          isPlaceholder: false,
+          glbCtrl
         };
       } catch {
         this.readiness.set(entry.id, 'glb_missing');

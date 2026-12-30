@@ -544,6 +544,7 @@ export class LabSceneManager {
     if (this.hoveredRoot === inst.group) this.clearHoverFeedback();
     this.scene.remove(inst.group);
     inst.proceduralCtrl?.dispose();
+    inst.glbCtrl?.dispose();
     this.manifestInstances.delete(instanceId);
     this.manifestLiquidState.delete(instanceId);
     this.syncAllPhysicsBodies();
@@ -689,6 +690,15 @@ export class LabSceneManager {
     if (!this.selectedManifestId) return;
     const inst = this.manifestInstances.get(this.selectedManifestId);
     inst?.proceduralCtrl?.setReactionEffect?.(mode, colorHex);
+  }
+
+  triggerSelectedManifestGlbAction(actionId: string): string {
+    if (!this.selectedManifestId) return '';
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    if (!inst?.glbCtrl) return '';
+    const msg = inst.glbCtrl.triggerAction(actionId);
+    this.callbacks.onManifestStateChanged?.();
+    return msg;
   }
 
   setExploreMode(explore: boolean): void {
@@ -1307,6 +1317,7 @@ export class LabSceneManager {
 
     for (const inst of this.manifestInstances.values()) {
       inst.proceduralCtrl?.update?.(dt, elapsed);
+      inst.glbCtrl?.update?.(dt, elapsed);
     }
 
     this.renderer.render(this.scene, this.camera);

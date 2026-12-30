@@ -360,7 +360,11 @@ let okCount = 0;
 for (const m of MODELS) {
   const outPath = path.join(OUT_DIR, m.file);
   const tmpScript = path.join(OUT_DIR, `_tmp_${m.file}.sculta`);
-  fs.writeFileSync(tmpScript, m.code.trim() + '\n', 'utf8');
+  // Automatically apply high-craft smooth shading (42 deg) to every named part before material assignment
+  const smoothedCode = m.code
+    .trim()
+    .replace(/(\n\s*\|\s*mat\()/g, '\n  | smooth(angle=42)$1');
+  fs.writeFileSync(tmpScript, smoothedCode + '\n', 'utf8');
   try {
     execFileSync('cmd.exe', ['/c', 'sculta.cmd', 'eval', '--strict', '--scene', '--out', outPath, tmpScript], {
       stdio: 'pipe'

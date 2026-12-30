@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const TABLE_TOP_Y = 0.0;
 
 let cachedToonGradient: THREE.DataTexture | null = null;
-const toonMatCache = new Map<string, THREE.MeshToonMaterial>();
+const toonMatCache = new Map<string, THREE.MeshPhysicalMaterial>();
 const outlineMatCache = new Map<number, THREE.MeshBasicMaterial>();
 const canvasTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -30,7 +30,8 @@ export function getThreeStepToonGradientMap(): THREE.DataTexture {
 }
 
 /**
- * Cached MeshToonMaterial factory for opaque stylized classroom & apparatus objects.
+ * High-Craft Stylized Studio PBR Material factory (Nintendo/Pixar-inspired clean classroom look).
+ * Uses MeshPhysicalMaterial with soft clearcoat & studio environment reflections for crisp depth.
  */
 export function createToonMaterial(
   colorHex: number,
@@ -42,16 +43,23 @@ export function createToonMaterial(
     opacity?: number;
     side?: THREE.Side;
     unique?: boolean;
+    roughness?: number;
+    metalness?: number;
+    clearcoat?: number;
   }
-): THREE.MeshToonMaterial {
-  const key = `${colorHex}_${opts?.map?.uuid ?? 'nomap'}_${opts?.emissive ?? 0}_${opts?.opacity ?? 1}_${opts?.side ?? THREE.FrontSide}`;
+): THREE.MeshPhysicalMaterial {
+  const key = `${colorHex}_${opts?.map?.uuid ?? 'nomap'}_${opts?.emissive ?? 0}_${opts?.opacity ?? 1}_${opts?.side ?? THREE.FrontSide}_${opts?.roughness ?? 0.42}_${opts?.metalness ?? 0.04}`;
   if (!opts?.unique && toonMatCache.has(key)) {
     return toonMatCache.get(key)!;
   }
-  const mat = new THREE.MeshToonMaterial({
+  const mat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
-    gradientMap: getThreeStepToonGradientMap(),
     map: opts?.map ?? null,
+    roughness: opts?.roughness ?? 0.42,
+    metalness: opts?.metalness ?? 0.04,
+    clearcoat: opts?.clearcoat ?? 0.16,
+    clearcoatRoughness: 0.35,
+    envMapIntensity: 1.15,
     emissive: opts?.emissive !== undefined ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
     emissiveIntensity: opts?.emissiveIntensity ?? 0,
     transparent: opts?.transparent ?? false,
