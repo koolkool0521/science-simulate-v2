@@ -155,6 +155,7 @@ export class AssetManager {
         mesh.receiveShadow = true;
       }
     });
+    addToonOutline(model, 1.022, 0x263238);
   }
 
   private buildSafePlaceholder(entry: ManifestAssetEntry): THREE.Group {

@@ -88,6 +88,8 @@ export interface HudCallbacks {
   onAdventurePickFromCabinet: (tool: CarriedToolState) => void;
   onOpenLivingAnatomy: () => void;
   onToggleFirstPersonHands: (enabled: boolean) => void;
+  onCleanBenchSpills?: () => void;
+  getBenchPhysicsSummary?: () => { tippedCount: number; puddleCount: number };
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
 }
@@ -846,9 +848,14 @@ export class HudController {
       <small style="color:var(--muted)">전체 질량 보존: ${sysMass.toFixed(2)} g</small>
     `;
 
+    const phys = this.callbacks.getBenchPhysicsSummary?.() ?? { tippedCount: 0, puddleCount: 0 };
+    const spillAlertCount = phys.tippedCount + phys.puddleCount;
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
       <button class="btn sm grape" id="btn-bar-reagents">🧪 시약함</button>
+      <button class="btn sm ${spillAlertCount > 0 ? 'danger' : ''}" id="btn-clean-spills" title="넘어진 기구를 바로 세우고 쏟아진 용액을 깨끗이 닦습니다">
+        🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}
+      </button>
       <button class="btn sm ${this.firstPersonHandsOn ? 'active' : ''}" id="btn-toggle-fp-hands">🖐️ 1인칭 손 ${this.firstPersonHandsOn ? 'ON' : 'OFF'}</button>
       <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
       <button class="btn sm" id="btn-cam-reset">🏠 원래 시점</button>
@@ -859,6 +866,9 @@ export class HudController {
     bar.querySelector('#btn-bar-reagents')?.addEventListener('click', () => {
       this.openStationModal = 'reagent_cabinet';
       this.renderStationModal(state);
+    });
+    bar.querySelector('#btn-clean-spills')?.addEventListener('click', () => {
+      this.callbacks.onCleanBenchSpills?.();
     });
     bar.querySelector('#btn-toggle-fp-hands')?.addEventListener('click', () => {
       this.firstPersonHandsOn = !this.firstPersonHandsOn;

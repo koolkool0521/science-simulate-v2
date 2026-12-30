@@ -723,4 +723,30 @@ test('E3: Tool remove unmounts children & conserves mass + undo, liquids show mL
   assert.equal(undoScale.state.objects.some((o) => o.id === 'scale-1'), true);
 });
 
+test('E4: Container tipping spill empties contents, conserves total mass, and logs hazardous reagent spill', () => {
+  const engine = new ScienceLabEngine();
+  const spawnRes = engine.execute({
+    action: 'spawn',
+    source: 'ui',
+    apparatusType: 'reagent_bottle',
+    label: '묽은 염산 시약병',
+    speciesId: 'HCL_DIL',
+    amount: 80,
+    value: '#e3f2fd'
+  });
+  assert.equal(spawnRes.ok, true);
+  const bottle = spawnRes.state.objects[spawnRes.state.objects.length - 1];
+  const massBefore = getSystemContentsMass_g(spawnRes.state.objects, spawnRes.state.environment);
+
+  const spillRes = engine.execute({ action: 'spill_container', source: 'physics', id: bottle.id });
+  assert.equal(spillRes.ok, true);
+  assert.equal(spillRes.code, 'CONTAINER_SPILLED');
+  const bottleAfter = spillRes.state.objects.find((o) => o.id === bottle.id)!;
+  assert.equal(bottleAfter.contents.length, 0);
+  const massAfter = getSystemContentsMass_g(spillRes.state.objects, spillRes.state.environment);
+  assert.ok(Math.abs(massAfter - massBefore) < 1e-6, 'Total mass must remain strictly conserved after spill');
+  assert.ok(spillRes.state.environment.spilledMass_g >= 79.9);
+  assert.ok(spillRes.state.mistakes.some((m) => m.code === 'HAZARD_REAGENT_SPILL'));
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

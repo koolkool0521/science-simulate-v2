@@ -451,6 +451,11 @@ const hud = new HudController(appRoot, {
   onToggleFirstPersonHands: (enabled) => {
     sceneA.setFirstPersonHandsEnabled(enabled);
   },
+  onCleanBenchSpills: () => {
+    sceneA?.cleanAllSpillsAndStandAll();
+    refreshAll(false);
+  },
+  getBenchPhysicsSummary: () => sceneA?.getBenchPhysicsSummary() ?? { tippedCount: 0, puddleCount: 0 },
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -650,6 +655,23 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     }
   },
   onManifestStateChanged: () => {
+    refreshAll(false);
+  },
+  onContainerSpilled: (id) => {
+    engineA.execute({ action: 'spill_container', source: 'physics', id });
+    refreshAll();
+  },
+  onBenchPhysicsChanged: (_tipped, _puddles, alertKo) => {
+    if (alertKo) {
+      const st = engineA.getState();
+      st.statusLog.unshift({
+        id: `phys-${Date.now()}`,
+        tick: st.tick,
+        severity: alertKo.includes('위험') ? 'blocked' : 'warning',
+        code: 'BENCH_PHYSICS',
+        message: alertKo
+      });
+    }
     refreshAll(false);
   }
 });

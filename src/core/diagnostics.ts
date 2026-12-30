@@ -109,6 +109,15 @@ export const DIAGNOSTIC_CATALOG: Record<string, DiagnosticCatalogItem> = {
     scientificReasonKo: '변인 통제가 되지 않으면 결과 변화가 어느 조건 때문에 일어났는지 과학적으로 결론 내릴 수 없습니다.',
     howToFixKo: '한 번에 한 가지 조건만 다르게 두고 나머지는 기준 조건과 똑같이 유지하세요.',
     visualEffect: 'none'
+  },
+  HAZARD_REAGENT_SPILL: {
+    code: 'HAZARD_REAGENT_SPILL',
+    severity: 'caution',
+    titleKo: '안전 주의 · 시약병 넘어짐 및 용액 유출',
+    whyFailedKo: '실험대 위의 시약병이나 용기가 다른 기구와 부딪혀 넘어지면서 자극성·위험 시약이 쏟아졌습니다.',
+    scientificReasonKo: '산성·염기성·표백제 시약이 실험대에 쏟아지면 피부 자극이나 의도치 않은 혼합 반응이 일어날 수 있습니다.',
+    howToFixKo: '기구 사이에 충분한 간격을 두고 천천히 옮기며, 쏟아진 즉시 "닦고 세우기" 버튼으로 안전하게 정리하세요.',
+    visualEffect: 'spill'
   }
 };
 

@@ -512,6 +512,56 @@ export class ScienceLabEngine {
         };
       }
 
+      if (cmd.action === 'spill_container') {
+        const obj = working.objects.find((o) => o.id === cmd.id);
+        if (!obj) {
+          return { ok: false, code: 'NOT_FOUND', message: '넘어진 용기를 찾을 수 없습니다.', state: this.getState() };
+        }
+        const spilledMass = getContentsMass_g(obj);
+        if (spilledMass <= 0.05) {
+          this.pushNotice(working, 'warning', 'CONTAINER_TIPPED', `⚠️ ${obj.label}이(가) 부딪혀 넘어졌습니다! '닦고 세우기'로 바로 세워 주세요.`);
+          this.state = working;
+          return { ok: true, code: 'CONTAINER_TIPPED', message: `${obj.label}이(가) 넘어졌습니다.`, state: this.getState() };
+        }
+
+        const hazardousIds = new Set(['HCL_DIL', 'NAOH_DIL', 'BLEACH_SIM', 'AMMONIA_SIM', 'H2O2_DIL', 'GLASS_CLEANER']);
+        const hasHazard = obj.contents.some((c) => hazardousIds.has(c.speciesId));
+
+        // Strictly conserve total system mass by transferring spilled contents to environment.spilledMass_g!
+        working.environment.spilledMass_g = +(working.environment.spilledMass_g + spilledMass).toFixed(4);
+        obj.contents = [];
+        obj.meta.indicatorColor = undefined;
+
+        if (hasHazard) {
+          working.mistakes.unshift(
+            createMistakeRecord(
+              'HAZARD_REAGENT_SPILL',
+              'A',
+              working.activeTaskId,
+              working.tick,
+              obj.id,
+              `${obj.label}이(가) 다른 기구와 부딪혀 넘어지면서 자극성/위험 시약(${spilledMass.toFixed(0)} mL)이 실험대에 쏟아졌습니다.`
+            )
+          );
+        }
+
+        this.pushNotice(
+          working,
+          hasHazard ? 'blocked' : 'warning',
+          'CONTAINER_SPILLED',
+          `💥 ${obj.label}이(가) 넘어져 내용물(${spilledMass.toFixed(0)} mL)이 실험대에 쏟아졌습니다! '🧹 닦고 세우기'로 정리해 주세요.`
+        );
+        this.undoStack.push(beforeSnapshot);
+        working.tick += 1;
+        this.state = working;
+        return {
+          ok: true,
+          code: 'CONTAINER_SPILLED',
+          message: `${obj.label}의 내용물(${spilledMass.toFixed(0)} mL)이 쏟아졌습니다.`,
+          state: this.getState()
+        };
+      }
+
       if (cmd.action === 'record_observation') {
         const snap = this.captureSnapshot(working);
         const rec: ObservationRecord = {

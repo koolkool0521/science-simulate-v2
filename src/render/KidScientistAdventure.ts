@@ -247,17 +247,17 @@ export class KidScientistAdventure {
     const chalkTex = new THREE.TextureLoader().load('/textures/classroom-chalkboard.jpg');
     chalkTex.colorSpace = THREE.SRGBColorSpace;
     const chalkFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(2.42, 1.28, 0.05),
+      new THREE.BoxGeometry(2.85, 1.38, 0.05),
       new THREE.MeshStandardMaterial({ color: 0xb98249, roughness: 0.52 })
     );
-    chalkFrame.position.set(-0.35, 1.18, -2.31);
+    chalkFrame.position.set(-0.25, 1.24, -3.26);
     this.root.add(chalkFrame);
 
     const chalkFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.32, 1.18),
+      new THREE.PlaneGeometry(2.74, 1.28),
       new THREE.MeshBasicMaterial({ map: chalkTex })
     );
-    chalkFace.position.set(-0.35, 1.18, -2.28);
+    chalkFace.position.set(-0.25, 1.24, -3.23);
     this.root.add(chalkFace);
 
     const defs: Array<WebStationInfo & { signBg: string; signY: number }> = [
@@ -265,18 +265,18 @@ export class KidScientistAdventure {
         kind: 'chalkboard',
         titleKo: '칠판 (학습 목표)',
         promptKo: '📋 칠판에서 오늘의 학습 목표 보기!',
-        pos: new THREE.Vector3(-0.35, this.floorY, -1.68),
-        radius: 1.15,
+        pos: new THREE.Vector3(-0.25, this.floorY, -2.45),
+        radius: 1.25,
         colorHex: 0x1ec894,
         signBg: '#0f8c66',
-        signY: 1.75
+        signY: 1.78
       },
       {
         kind: 'cabinet',
         titleKo: '과학 도구함',
         promptKo: '🧰 도구함에서 실험 도구 꺼내기!',
-        pos: new THREE.Vector3(-1.72, this.floorY, -1.45),
-        radius: 1.15,
+        pos: new THREE.Vector3(-2.65, this.floorY, -2.28),
+        radius: 1.25,
         colorHex: 0x2589ff,
         signBg: '#196bd4',
         signY: 1.65
@@ -285,8 +285,8 @@ export class KidScientistAdventure {
         kind: 'reagent_cabinet',
         titleKo: '시약함 (약품 보관함)',
         promptKo: '🧪 시약함에서 산성·염기성·지시약·가루 꺼내기!',
-        pos: new THREE.Vector3(-2.65, this.floorY, -0.35),
-        radius: 1.25,
+        pos: new THREE.Vector3(-3.65, this.floorY, -0.45),
+        radius: 1.30,
         colorHex: 0xae3ec9,
         signBg: '#9c36b5',
         signY: 1.72
@@ -295,8 +295,8 @@ export class KidScientistAdventure {
         kind: 'workbench',
         titleKo: '중앙 실험 책상',
         promptKo: '🔬 실험 책상에서 실험 시작하기!',
-        pos: new THREE.Vector3(0.05, this.floorY, 1.05),
-        radius: 1.25,
+        pos: new THREE.Vector3(0.05, this.floorY, 1.38),
+        radius: 1.30,
         colorHex: 0xff922b,
         signBg: '#e07200',
         signY: 1.48
@@ -305,8 +305,8 @@ export class KidScientistAdventure {
         kind: 'cart_track',
         titleKo: '실험 수레 트랙',
         promptKo: '🚗 실험 수레 힘·빠르기 실험하기!',
-        pos: new THREE.Vector3(-1.45, this.floorY, 0.92),
-        radius: 1.05,
+        pos: new THREE.Vector3(-2.15, this.floorY, 1.18),
+        radius: 1.15,
         colorHex: 0x00acc1,
         signBg: '#00838f',
         signY: 1.42
@@ -315,8 +315,8 @@ export class KidScientistAdventure {
         kind: 'observation_desk',
         titleKo: '관찰 기록대 · 세척대',
         promptKo: '📝 관찰 기록 작성 & 스포이트 세척!',
-        pos: new THREE.Vector3(2.12, this.floorY, -1.35),
-        radius: 1.20,
+        pos: new THREE.Vector3(3.35, this.floorY, -2.05),
+        radius: 1.25,
         colorHex: 0x845ef7,
         signBg: '#6741d9',
         signY: 1.60
@@ -325,8 +325,8 @@ export class KidScientistAdventure {
         kind: 'anatomy_stand',
         titleKo: '인체구조모형 관찰대',
         promptKo: '🫀 살아 움직이는 인체구조모형 확대 관찰하기!',
-        pos: new THREE.Vector3(2.35, this.floorY, 0.45),
-        radius: 1.25,
+        pos: new THREE.Vector3(3.25, this.floorY, 0.55),
+        radius: 1.30,
         colorHex: 0xe63946,
         signBg: '#c92a2a',
         signY: 1.85
@@ -401,8 +401,8 @@ export class KidScientistAdventure {
 
   walkToFloorPoint(pt: THREE.Vector3): void {
     if (!this.exploreMode) return;
-    const clampedX = Math.max(-2.75, Math.min(2.75, pt.x));
-    const clampedZ = Math.max(-1.85, Math.min(2.15, pt.z));
+    const clampedX = Math.max(-4.05, Math.min(4.05, pt.x));
+    const clampedZ = Math.max(-2.75, Math.min(2.85, pt.z));
     this.clickTarget = new THREE.Vector3(clampedX, this.floorY, clampedZ);
     this.walkRing.position.set(clampedX, this.floorY + 0.018, clampedZ);
     this.walkRing.visible = true;
@@ -444,7 +444,7 @@ export class KidScientistAdventure {
   }
 
   resetPlayerPosition(silent = false): void {
-    this.avatarRoot.position.set(0.05, this.floorY, 1.55);
+    this.avatarRoot.position.set(0.05, this.floorY, 1.95);
     this.avatarRoot.rotation.y = Math.PI;
     this.clickTarget = null;
     this.walkRing.visible = false;
@@ -503,21 +503,21 @@ export class KidScientistAdventure {
     }
 
     if (move.lengthSq() > 0.001) {
-      const speed = 2.65;
-      let nx = Math.max(-2.75, Math.min(2.75, this.avatarRoot.position.x + move.x * speed * dt));
-      let nz = Math.max(-1.85, Math.min(2.15, this.avatarRoot.position.z + move.z * speed * dt));
+      const speed = 2.85;
+      let nx = Math.max(-4.05, Math.min(4.05, this.avatarRoot.position.x + move.x * speed * dt));
+      let nz = Math.max(-2.75, Math.min(2.85, this.avatarRoot.position.z + move.z * speed * dt));
 
-      // Keep kid smoothly outside the center workbench legs footprint (x in [-1.82, 1.92], z in [-0.78, 0.88])
-      if (nx > -1.82 && nx < 1.92 && nz > -0.78 && nz < 0.88) {
-        const distLeft = Math.abs(nx - -1.82);
-        const distRight = Math.abs(1.92 - nx);
-        const distBack = Math.abs(nz - -0.78);
-        const distFront = Math.abs(0.88 - nz);
+      // Keep kid smoothly outside the expanded center workbench legs footprint (x in [-2.22, 2.32], z in [-0.94, 1.04])
+      if (nx > -2.22 && nx < 2.32 && nz > -0.94 && nz < 1.04) {
+        const distLeft = Math.abs(nx - -2.22);
+        const distRight = Math.abs(2.32 - nx);
+        const distBack = Math.abs(nz - -0.94);
+        const distFront = Math.abs(1.04 - nz);
         const m = Math.min(distLeft, distRight, distBack, distFront);
-        if (m === distFront) nz = 0.88;
-        else if (m === distBack) nz = -0.78;
-        else if (m === distLeft) nx = -1.82;
-        else nx = 1.92;
+        if (m === distFront) nz = 1.04;
+        else if (m === distBack) nz = -0.94;
+        else if (m === distLeft) nx = -2.22;
+        else nx = 2.32;
       }
 
       this.avatarRoot.position.set(nx, this.floorY, nz);
@@ -548,10 +548,10 @@ export class KidScientistAdventure {
       this.rightArm.rotation.x = armRot;
     }
 
-    // Smooth third-person classroom adventure camera following the Kid Scientist!
+    // Smooth third-person classroom adventure camera following the Kid Scientist in expanded classroom!
     const p = this.avatarRoot.position;
-    const desiredCamPos = new THREE.Vector3(p.x * 0.65, 1.85, p.z + 2.55);
-    const desiredLook = new THREE.Vector3(p.x * 0.8, 0.05, p.z - 0.35);
+    const desiredCamPos = new THREE.Vector3(p.x * 0.68, 1.98, p.z + 2.85);
+    const desiredLook = new THREE.Vector3(p.x * 0.82, 0.08, p.z - 0.35);
     camera.position.lerp(desiredCamPos, Math.min(1, dt * 5.5));
     controlsTarget.lerp(desiredLook, Math.min(1, dt * 6.5));
     camera.lookAt(controlsTarget);

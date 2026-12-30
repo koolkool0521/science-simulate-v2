@@ -6,6 +6,12 @@ import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
 import { AssetManager, type SpawnedManifestInstance } from './AssetManager.ts';
+import {
+  BENCH_BOUNDS,
+  type BenchChemicalTag,
+  type BenchPhysicsBodySpec,
+  BenchPhysicsSystem
+} from './BenchPhysicsSystem.ts';
 import { FirstPersonHands3D } from './FirstPersonHands3D.ts';
 import {
   type AdventureStateSnapshot,
@@ -31,10 +37,12 @@ export interface SceneInteractionCallbacks {
   onAdventureStateChanged?: (snap: AdventureStateSnapshot) => void;
   onAdventureStationInteract?: (station: WebStationInfo) => void;
   onManifestStateChanged?: () => void;
+  onContainerSpilled?: (id: string, labelKo: string, volume_mL: number) => void;
+  onBenchPhysicsChanged?: (tippedCount: number, puddleCount: number, alertKo?: string) => void;
 }
 
-const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.55, 2.05);
-const DEFAULT_TARGET = new THREE.Vector3(0.05, 0.12, 0.02);
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.72, 2.38);
+const DEFAULT_TARGET = new THREE.Vector3(0.05, 0.10, 0.04);
 
 export class LabSceneManager {
   private container: HTMLElement;
@@ -46,7 +54,9 @@ export class LabSceneManager {
   private timer: THREE.Timer;
   private visuals = new Map<string, ApparatusVisual>();
   private assetManager: AssetManager;
+  private benchPhysics: BenchPhysicsSystem;
   private manifestInstances = new Map<string, SpawnedManifestInstance>();
+  private manifestLiquidState = new Map<string, { fraction: number; colorHex: number }>();
   private manifestSpawnCounter = 0;
   private selectedManifestId: string | null = null;
   private draggingManifestId: string | null = null;
@@ -93,7 +103,7 @@ export class LabSceneManager {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xdbeaf0);
-    this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
+    this.scene.fog = new THREE.Fog(0xdbeaf0, 9.5, 22);
 
     const w = Math.max(container.clientWidth, 320);
     const h = Math.max(container.clientHeight, 240);
@@ -129,13 +139,47 @@ export class LabSceneManager {
     this.assetManager = new AssetManager(() => this.callbacks.onManifestStateChanged?.());
     void this.assetManager.probeAllGlbAvailability();
 
+    this.benchPhysics = new BenchPhysicsSystem(this.scene, {
+      onEngineBodyPushed: (id, x, z) => {
+        const obj = this.latestState?.objects.find((o) => o.id === id);
+        if (obj) {
+          obj.pose.position.x = x;
+          obj.pose.position.z = z;
+        }
+      },
+      onContainerSpilled: (info) => {
+        if (info.kind === 'engine') {
+          this.callbacks.onContainerSpilled?.(info.id, info.labelKo, info.volume_mL);
+        } else {
+          const inst = this.manifestInstances.get(info.id);
+          inst?.proceduralCtrl?.setLiquid?.(0, info.colorHex);
+          this.manifestLiquidState.set(info.id, { fraction: 0, colorHex: info.colorHex });
+          this.callbacks.onBenchPhysicsChanged?.(
+            this.benchPhysics.getTippedCount(),
+            this.benchPhysics.getPuddleCount(),
+            `💥 ${info.labelKo}이(가) 넘어져 용액이 실험대에 쏟아졌습니다!`
+          );
+        }
+      },
+      onPuddleReaction: (messageKo) => {
+        this.callbacks.onBenchPhysicsChanged?.(
+          this.benchPhysics.getTippedCount(),
+          this.benchPhysics.getPuddleCount(),
+          messageKo
+        );
+      },
+      onPhysicsSummaryChanged: (tippedCount, puddleCount) => {
+        this.callbacks.onBenchPhysicsChanged?.(tippedCount, puddleCount);
+      }
+    });
+
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(DEFAULT_TARGET);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minDistance = 0.65;
-    this.controls.maxDistance = 4.6;
+    this.controls.maxDistance = 5.8;
     this.controls.update();
 
     this.timer = new THREE.Timer();
@@ -166,53 +210,61 @@ export class LabSceneManager {
     this.scene.add(hemi);
 
     this.dirLight = new THREE.DirectionalLight(0xfffcf2, 1.35);
-    this.dirLight.position.set(2.8, 4.4, 2.6);
+    this.dirLight.position.set(3.2, 4.8, 2.9);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
     this.dirLight.shadow.camera.near = 0.5;
-    this.dirLight.shadow.camera.far = 12;
-    this.dirLight.shadow.camera.left = -2.6;
-    this.dirLight.shadow.camera.right = 2.6;
-    this.dirLight.shadow.camera.top = 2.2;
-    this.dirLight.shadow.camera.bottom = -2.2;
+    this.dirLight.shadow.camera.far = 15;
+    this.dirLight.shadow.camera.left = -3.4;
+    this.dirLight.shadow.camera.right = 3.4;
+    this.dirLight.shadow.camera.top = 2.6;
+    this.dirLight.shadow.camera.bottom = -2.6;
     this.dirLight.shadow.bias = -0.0005;
     this.scene.add(this.dirLight);
 
     const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
-    fillLight.position.set(-2.5, 2.2, -1.8);
+    fillLight.position.set(-3.2, 2.5, -2.2);
     this.scene.add(fillLight);
 
     // Warm classroom window sunlight accent (High-Quality Mode!)
     this.warmSunLight = new THREE.DirectionalLight(0xffe6b8, 0.72);
-    this.warmSunLight.position.set(-3.2, 2.9, 1.8);
+    this.warmSunLight.position.set(-4.2, 3.1, 2.0);
     this.scene.add(this.warmSunLight);
 
     const texLoader = new THREE.TextureLoader();
 
-    // Warm bright sunlit classroom window on left side wall with photorealistic Korean schoolyard view!
+    // Expanded Left Side Wall + Sunlit Classroom Window (widened classroom!)
+    const leftWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 5.6),
+      new THREE.MeshStandardMaterial({ color: 0xf6f3e8, roughness: 0.88 })
+    );
+    leftWall.rotation.y = Math.PI / 2;
+    leftWall.position.set(-4.85, 1.65, 0.2);
+    this.scene.add(leftWall);
+
     const winTex = texLoader.load('/textures/classroom-window-view.jpg');
     winTex.colorSpace = THREE.SRGBColorSpace;
     const winFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.09, 1.62, 2.35),
+      new THREE.BoxGeometry(0.10, 1.82, 2.85),
       new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.4 })
     );
-    winFrame.position.set(-3.6, 1.18, -0.35);
+    winFrame.position.set(-4.80, 1.25, -0.35);
     this.scene.add(winFrame);
     const winPane = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.24, 1.50),
+      new THREE.PlaneGeometry(2.72, 1.68),
       new THREE.MeshBasicMaterial({ map: winTex })
     );
     winPane.rotation.y = Math.PI / 2;
-    winPane.position.set(-3.55, 1.18, -0.35);
+    winPane.position.set(-4.74, 1.25, -0.35);
     this.scene.add(winPane);
 
     // Subtle golden sunlight dust motes floating gently in High-Quality Mode
-    const moteCount = 90;
+    const moteCount = 110;
     const motePos = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
-      motePos[i * 3] = (Math.random() - 0.5) * 4.4;
-      motePos[i * 3 + 1] = 0.25 + Math.random() * 1.9;
-      motePos[i * 3 + 2] = (Math.random() - 0.5) * 2.6;
+      motePos[i * 3] = (Math.random() - 0.5) * 6.8;
+      motePos[i * 3 + 1] = 0.25 + Math.random() * 2.1;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 4.2;
     }
     const moteGeo = new THREE.BufferGeometry();
     moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
@@ -226,8 +278,8 @@ export class LabSceneManager {
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Main Lab Workbench — Chemical-resistant dark top (y = TABLE_TOP_Y) + Warm stylized Toon oak wood frame!
-    const topGeo = new THREE.BoxGeometry(3.4, 0.08, 1.35);
+    // Expanded Main Lab Workbench (4.2m × 1.65m) — Chemical-resistant dark top (y = TABLE_TOP_Y) + Toon oak frame!
+    const topGeo = new THREE.BoxGeometry(4.2, 0.08, 1.65);
     const topMat = createToonMaterial(0x283845);
     const benchTop = new THREE.Mesh(topGeo, topMat);
     benchTop.position.set(0.05, TABLE_TOP_Y - 0.04, 0.05);
@@ -235,7 +287,7 @@ export class LabSceneManager {
     this.scene.add(benchTop);
 
     // Subtle dark rubber protective lab mat center
-    const matGeo = new THREE.BoxGeometry(3.16, 0.004, 1.16);
+    const matGeo = new THREE.BoxGeometry(3.94, 0.004, 1.44);
     const matMat = createToonMaterial(0x1f2d38);
     const labMat = new THREE.Mesh(matGeo, matMat);
     labMat.position.set(0.05, TABLE_TOP_Y - 0.001, 0.05);
@@ -244,45 +296,45 @@ export class LabSceneManager {
 
     // Crisp wooden front trim border around bench top
     const woodTrimMat = createToonMaterial(0xd9a066);
-    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(3.44, 0.082, 0.04), woodTrimMat);
-    frontTrim.position.set(0.05, TABLE_TOP_Y - 0.04, 0.725);
+    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(4.24, 0.082, 0.045), woodTrimMat);
+    frontTrim.position.set(0.05, TABLE_TOP_Y - 0.04, 0.875);
     this.scene.add(frontTrim);
 
     // Stylized classroom apparatus display shelf on back-right wall
     const shelfWood = createToonMaterial(0xd2975e);
     const shelfGroup = new THREE.Group();
-    shelfGroup.position.set(1.25, 0.25, -2.18);
-    const shelfBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.12, 0.04), createToonMaterial(0xeed7be));
-    shelfBack.position.set(0, 0.56, -0.14);
+    shelfGroup.position.set(2.45, 0.25, -3.12);
+    const shelfBack = new THREE.Mesh(new THREE.BoxGeometry(1.32, 1.18, 0.04), createToonMaterial(0xeed7be));
+    shelfBack.position.set(0, 0.59, -0.14);
     shelfGroup.add(shelfBack);
-    for (const sy of [0.16, 0.52, 0.88]) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.035, 0.28), shelfWood);
+    for (const sy of [0.16, 0.55, 0.94]) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.035, 0.28), shelfWood);
       plank.position.set(0, sy, 0);
       plank.castShadow = true;
       plank.receiveShadow = true;
       shelfGroup.add(plank);
     }
-    for (const sx of [-0.57, 0.57]) {
-      const side = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.14, 0.28), shelfWood);
-      side.position.set(sx, 0.56, 0);
+    for (const sx of [-0.64, 0.64]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.2, 0.28), shelfWood);
+      side.position.set(sx, 0.59, 0);
       shelfGroup.add(side);
     }
     addToonOutline(shelfGroup, 1.015, 0x3e2723);
     this.scene.add(shelfGroup);
 
-    // Stylized Korean science classroom chalk header strip above back wall
+    // Stylized Korean science classroom chalk header strip on upper left back wall
     const chalkMini = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.85, 0.78),
+      new THREE.PlaneGeometry(1.95, 0.82),
       new THREE.MeshBasicMaterial({ map: makeStylizedChalkboardTexture() })
     );
-    chalkMini.position.set(-2.35, 1.62, -2.35);
+    chalkMini.position.set(-3.15, 1.72, -3.29);
     this.scene.add(chalkMini);
 
     // Cart track rail on left side of bench
-    const trackGeo = new THREE.BoxGeometry(1.15, 0.012, 0.28);
+    const trackGeo = new THREE.BoxGeometry(1.35, 0.012, 0.28);
     const trackMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, metalness: 0.65, roughness: 0.35 });
     const track = new THREE.Mesh(trackGeo, trackMat);
-    track.position.set(-0.98, 0.006, 0.25);
+    track.position.set(-1.18, 0.006, 0.28);
     track.receiveShadow = true;
     this.scene.add(track);
 
@@ -291,30 +343,30 @@ export class LabSceneManager {
     woodTex.colorSpace = THREE.SRGBColorSpace;
     woodTex.wrapS = THREE.RepeatWrapping;
     woodTex.wrapT = THREE.RepeatWrapping;
-    woodTex.repeat.set(2, 1);
+    woodTex.repeat.set(2.5, 1);
 
     const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xf4e3cf, roughness: 0.65 });
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.14, 1.22), woodMat);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(4.05, 0.14, 1.50), woodMat);
     apron.position.set(0.05, -0.15, 0.05);
     this.scene.add(apron);
 
-    const legGeo = new THREE.BoxGeometry(0.1, 0.85, 0.1);
-    for (const lx of [-1.52, 1.62]) {
-      for (const lz of [-0.5, 0.6]) {
+    const legGeo = new THREE.BoxGeometry(0.11, 0.85, 0.11);
+    for (const lx of [-1.88, 1.98]) {
+      for (const lz of [-0.62, 0.72]) {
         const leg = new THREE.Mesh(legGeo, woodMat);
         leg.position.set(lx, -0.5, lz);
         this.scene.add(leg);
       }
     }
 
-    // Science room natural oak parquet floor & realistic classroom back wall
+    // Spacious Science Room natural oak parquet floor & expanded classroom walls
     const floorTex = texLoader.load('/textures/classroom-floor-wood.jpg');
     floorTex.colorSpace = THREE.SRGBColorSpace;
     floorTex.wrapS = THREE.RepeatWrapping;
     floorTex.wrapT = THREE.RepeatWrapping;
-    floorTex.repeat.set(5, 5);
+    floorTex.repeat.set(7, 7);
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 14),
+      new THREE.PlaneGeometry(18, 18),
       new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.68, metalness: 0.04 })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -323,101 +375,101 @@ export class LabSceneManager {
     this.scene.add(floor);
 
     const backWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 5),
+      new THREE.PlaneGeometry(16, 5.6),
       new THREE.MeshStandardMaterial({ color: 0xf7f4ea, roughness: 0.88 })
     );
-    backWall.position.set(0, 1.5, -2.4);
+    backWall.position.set(0, 1.65, -3.35);
     this.scene.add(backWall);
 
-    // Side right wall with realistic Korean Human Body Anatomy Wall Chart!
+    // Expanded Side right wall with realistic Korean Human Body Anatomy Wall Chart!
     const rightWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(10, 5),
+      new THREE.PlaneGeometry(14, 5.6),
       new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.88 })
     );
     rightWall.rotation.y = -Math.PI / 2;
-    rightWall.position.set(3.65, 1.5, 0.2);
+    rightWall.position.set(4.85, 1.65, 0.2);
     this.scene.add(rightWall);
 
     const anatomyChartTex = texLoader.load('/textures/human-anatomy-chart.jpg');
     anatomyChartTex.colorSpace = THREE.SRGBColorSpace;
     const chartFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(0.05, 1.18, 1.92),
+      new THREE.BoxGeometry(0.05, 1.28, 2.08),
       new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.45 })
     );
-    chartFrame.position.set(3.58, 1.02, 0.15);
+    chartFrame.position.set(4.78, 1.08, 0.25);
     this.scene.add(chartFrame);
     const chartFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.82, 1.08),
+      new THREE.PlaneGeometry(1.96, 1.16),
       new THREE.MeshBasicMaterial({ map: anatomyChartTex })
     );
     chartFace.rotation.y = -Math.PI / 2;
-    chartFace.position.set(3.55, 1.02, 0.15);
+    chartFace.position.set(4.74, 1.08, 0.25);
     this.scene.add(chartFace);
 
-    // Full-scale Living 3D Human Anatomy Stand right inside the Science Classroom!
+    // Full-scale Living 3D Human Anatomy Stand in the spacious right classroom zone!
     this.classroomAnatomy = new LivingHumanAnatomy();
-    this.classroomAnatomy.root.position.set(2.58, -0.92, 0.25);
+    this.classroomAnatomy.root.position.set(3.55, -0.92, 0.42);
     this.classroomAnatomy.root.rotation.y = -Math.PI * 0.42;
-    this.classroomAnatomy.root.scale.setScalar(0.95);
+    this.classroomAnatomy.root.scale.setScalar(0.98);
     this.scene.add(this.classroomAnatomy.root);
 
     // Back wall reagent cabinet + sink silhouette for authentic elementary science classroom depth
     const cabMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xedd7bc, roughness: 0.62 });
-    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.8, 0.45), cabMat);
-    cabinet.position.set(-1.7, 0.1, -2.1);
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.9, 0.48), cabMat);
+    cabinet.position.set(-3.45, 0.12, -3.02);
     this.scene.add(cabinet);
 
     const glassDoor = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.25, 0.9),
+      new THREE.PlaneGeometry(1.38, 0.96),
       new THREE.MeshStandardMaterial({ color: 0xbde2ee, transparent: true, opacity: 0.45, roughness: 0.1 })
     );
-    glassDoor.position.set(-1.7, 0.45, -1.87);
+    glassDoor.position.set(-3.45, 0.48, -2.77);
     this.scene.add(glassDoor);
 
-    // Framed Nano Banana Korean Elementary Science Safety Poster on back wall!
+    // Framed Nano Banana Korean Elementary Science Safety Poster on back wall (left of chalkboard)
     const posterTex = texLoader.load('/textures/science-room-poster.jpg');
     posterTex.colorSpace = THREE.SRGBColorSpace;
     const posterFrame = new THREE.Mesh(
       new THREE.BoxGeometry(1.22, 0.88, 0.03),
       new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.45 })
     );
-    posterFrame.position.set(-0.35, 1.12, -2.35);
+    posterFrame.position.set(-2.32, 0.86, -3.30);
     this.scene.add(posterFrame);
     const posterFace = new THREE.Mesh(
       new THREE.PlaneGeometry(1.16, 0.82),
       new THREE.MeshBasicMaterial({ map: posterTex })
     );
-    posterFace.position.set(-0.35, 1.12, -2.332);
+    posterFace.position.set(-2.32, 0.86, -3.28);
     this.scene.add(posterFace);
 
-    // Second framed visual poster: 3D Lab Action & Animation Relationship Diagram!
+    // Second framed visual poster: 3D Lab Action & Animation Relationship Diagram (right of chalkboard)
     const flowTex = texLoader.load('/textures/lab-action-flow.svg');
     flowTex.colorSpace = THREE.SRGBColorSpace;
     const flowFrame = new THREE.Mesh(
       new THREE.BoxGeometry(1.55, 0.95, 0.04),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 })
     );
-    flowFrame.position.set(1.12, 1.12, -2.36);
+    flowFrame.position.set(1.75, 1.32, -3.30);
     this.scene.add(flowFrame);
     const flowFace = new THREE.Mesh(
       new THREE.PlaneGeometry(1.48, 0.88),
       new THREE.MeshBasicMaterial({ map: flowTex })
     );
-    flowFace.position.set(1.12, 1.12, -2.338);
+    flowFace.position.set(1.75, 1.32, -3.275);
     this.scene.add(flowFace);
 
     // Lab sink on right back side
     const sinkBase = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.9, 0.55),
+      new THREE.BoxGeometry(1.05, 0.9, 0.58),
       new THREE.MeshStandardMaterial({ color: 0xe0eaec, roughness: 0.5 })
     );
-    sinkBase.position.set(2.15, -0.45, -2.0);
+    sinkBase.position.set(3.75, -0.45, -2.95);
     this.scene.add(sinkBase);
     const faucet = new THREE.Mesh(
       new THREE.TorusGeometry(0.08, 0.014, 10, 18, Math.PI),
       new THREE.MeshStandardMaterial({ color: 0xcfd8dc, metalness: 0.9, roughness: 0.15 })
     );
-    faucet.position.set(2.15, 0.08, -2.18);
+    faucet.position.set(3.75, 0.08, -3.14);
     this.scene.add(faucet);
   }
 
@@ -457,15 +509,20 @@ export class LabSceneManager {
     const inst = await this.assetManager.loadOrCreateAsset(assetId, instanceId);
     if (!inst) return null;
 
-    // Place cleanly near workbench center (staggered slightly so repeated spawns don't stack!)
-    const col = (this.manifestSpawnCounter - 1) % 5;
-    const row = Math.floor((this.manifestSpawnCounter - 1) / 5) % 3;
-    const x = -0.45 + col * 0.24;
-    const z = -0.18 + row * 0.24;
+    // Place cleanly on the expanded workbench without crowding center tools
+    const col = (this.manifestSpawnCounter - 1) % 6;
+    const row = Math.floor((this.manifestSpawnCounter - 1) / 6) % 3;
+    const x = -0.82 + col * 0.34;
+    const z = -0.34 + row * 0.34;
     inst.group.position.set(x, TABLE_TOP_Y, z);
 
     this.scene.add(inst.group);
     this.manifestInstances.set(instanceId, inst);
+    if (inst.proceduralCtrl?.setLiquid) {
+      this.manifestLiquidState.set(instanceId, { fraction: 0.45, colorHex: 0x4fc3f7 });
+      inst.proceduralCtrl.setLiquid(0.45, 0x4fc3f7);
+    }
+    this.syncAllPhysicsBodies();
     this.selectedManifestId = instanceId;
 
     // Automatically focus Workbench view so student immediately sees the spawned apparatus!
@@ -488,6 +545,8 @@ export class LabSceneManager {
     this.scene.remove(inst.group);
     inst.proceduralCtrl?.dispose();
     this.manifestInstances.delete(instanceId);
+    this.manifestLiquidState.delete(instanceId);
+    this.syncAllPhysicsBodies();
     if (this.selectedManifestId === instanceId) this.selectedManifestId = null;
     this.callbacks.onManifestStateChanged?.();
   }
@@ -502,6 +561,122 @@ export class LabSceneManager {
     if (!this.selectedManifestId) return;
     const inst = this.manifestInstances.get(this.selectedManifestId);
     inst?.proceduralCtrl?.setLiquid?.(fraction, colorHex);
+    this.manifestLiquidState.set(this.selectedManifestId, { fraction, colorHex });
+    this.syncAllPhysicsBodies();
+  }
+
+  cleanAllSpillsAndStandAll(): void {
+    this.benchPhysics.cleanAllSpillsAndStandAll();
+  }
+
+  getBenchPhysicsSummary(): { tippedCount: number; puddleCount: number } {
+    return {
+      tippedCount: this.benchPhysics.getTippedCount(),
+      puddleCount: this.benchPhysics.getPuddleCount()
+    };
+  }
+
+  private syncAllPhysicsBodies(): void {
+    const validIds = new Set<string>();
+
+    if (this.latestState) {
+      for (const obj of this.latestState.objects) {
+        const vis = this.visuals.get(obj.id);
+        if (!vis) continue;
+        validIds.add(obj.id);
+
+        const isHeavyBase = ['scale', 'hotplate', 'optical_bench', 'string_board', 'color_chart'].includes(obj.type);
+        const isTallBottle = ['reagent_bottle', 'gas_collector', 'thermometer', 'dropper', 'funnel'].includes(obj.type);
+        const isVessel = ['beaker', 'cup', 'reagent_bottle', 'gas_collector', 'evaporating_dish'].includes(obj.type);
+
+        const radius =
+          obj.type === 'cart'
+            ? 0.13
+            : obj.type === 'scale' || obj.type === 'hotplate'
+            ? 0.115
+            : obj.type === 'reagent_bottle'
+            ? 0.052
+            : obj.type === 'beaker' || obj.type === 'cup'
+            ? 0.062
+            : 0.055;
+        const height = isTallBottle ? 0.21 : isHeavyBase ? 0.09 : 0.14;
+        const liquidMass = obj.contents.reduce((s, c) => s + c.mass_g, 0);
+
+        let chemicalTag: BenchChemicalTag = 'neutral';
+        let colorHex = 0x4fc3f7;
+        if (obj.meta.reagentColorHex) {
+          const parsed = Number.parseInt(obj.meta.reagentColorHex.replace('#', ''), 16);
+          if (!Number.isNaN(parsed)) colorHex = parsed;
+        }
+        if (obj.meta.indicatorColor && obj.meta.indicatorColor.family !== 'none') {
+          const parsed = Number.parseInt(obj.meta.indicatorColor.hex.replace('#', ''), 16);
+          if (!Number.isNaN(parsed)) colorHex = parsed;
+        }
+        const ids = new Set(obj.contents.map((c) => c.speciesId));
+        if (ids.has('BLEACH_SIM')) {
+          chemicalTag = 'bleach';
+          colorHex = 0xfff9c4;
+        } else if (ids.has('RED_CABBAGE_IND') || ids.has('BTB_IND') || ids.has('PHENOLPHTHALEIN') || ids.has('IODINE_SOL')) {
+          chemicalTag = 'indicator';
+          if (ids.has('RED_CABBAGE_IND')) colorHex = 0x7b4ba6;
+          else if (ids.has('IODINE_SOL')) colorHex = 0x9c5a18;
+        } else if (ids.has('VINEGAR_SIM') || ids.has('HCL_DIL') || ids.has('LEMON_JUICE') || ids.has('CIDER_SIM') || ids.has('C2H4O2')) {
+          chemicalTag = 'acid';
+          if (!obj.meta.reagentColorHex) colorHex = 0xffe082;
+        } else if (ids.has('SOAP_SIM') || ids.has('NAOH_DIL') || ids.has('AMMONIA_SIM') || ids.has('BAKING_SODA_SOL') || ids.has('LIMEWATER') || ids.has('GLASS_CLEANER')) {
+          chemicalTag = 'base';
+          if (!obj.meta.reagentColorHex) colorHex = 0xb2ebf2;
+        }
+
+        const spec: BenchPhysicsBodySpec = {
+          id: obj.id,
+          kind: 'engine',
+          labelKo: obj.label,
+          group: vis.group,
+          radius,
+          height,
+          mass_g: isHeavyBase ? 950 : obj.type === 'cart' ? 450 : 120 + liquidMass,
+          tippable: !isHeavyBase && obj.type !== 'cart' && !obj.containerId,
+          tipSpeedThreshold: isTallBottle ? 0.16 : 0.24,
+          hasLiquid: isVessel && liquidMass > 0.5,
+          liquidVolume_mL: liquidMass,
+          liquidColorHex: colorHex,
+          chemicalTag,
+          pinned: Boolean(obj.containerId)
+        };
+        this.benchPhysics.syncBody(spec);
+      }
+    }
+
+    for (const inst of this.manifestInstances.values()) {
+      validIds.add(inst.instanceId);
+      const liq = this.manifestLiquidState.get(inst.instanceId);
+      const h = inst.entry.targetHeightM;
+      const isGlass = Boolean(inst.proceduralCtrl?.setLiquid);
+      const isStableHeavy = ['electronic_scale', 'balance_scale', 'rock_specimens', 'volcano_model', 'strata_block'].includes(inst.assetId);
+      let chemTag: BenchChemicalTag = 'neutral';
+      if (liq?.colorHex === 0xef4444) chemTag = 'acid';
+      else if (liq?.colorHex === 0x7b4ba6) chemTag = 'indicator';
+      else if (liq?.colorHex === 0xfacc15) chemTag = 'base';
+
+      this.benchPhysics.syncBody({
+        id: inst.instanceId,
+        kind: 'manifest',
+        labelKo: inst.entry.name,
+        group: inst.group,
+        radius: Math.max(0.048, Math.min(0.11, h * 0.36)),
+        height: h,
+        mass_g: isStableHeavy ? 800 : 140,
+        tippable: !isStableHeavy,
+        tipSpeedThreshold: h >= 0.16 ? 0.18 : 0.26,
+        hasLiquid: isGlass && Boolean(liq && liq.fraction > 0.04),
+        liquidVolume_mL: liq ? liq.fraction * 180 : 0,
+        liquidColorHex: liq?.colorHex ?? 0x4fc3f7,
+        chemicalTag: chemTag
+      });
+    }
+
+    this.benchPhysics.pruneMissingIds(validIds);
   }
 
   setSelectedManifestTemperature(tempC: number): void {
@@ -565,7 +740,7 @@ export class LabSceneManager {
     this.lowSpec = quality === 'low';
     if (quality === 'high') {
       this.scene.background = new THREE.Color(0xeaf5fb);
-      this.scene.fog = new THREE.Fog(0xeaf5fb, 8.5, 18);
+      this.scene.fog = new THREE.Fog(0xeaf5fb, 10.5, 24);
       this.scene.environment = this.hqEnvTex;
       this.renderer.toneMappingExposure = 1.15;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -656,13 +831,14 @@ export class LabSceneManager {
       if (obj.type === 'cart' && !this.visualCartPos_m.has(obj.id)) {
         this.visualCartPos_m.set(obj.id, obj.meta.position_m ?? 0);
       }
-      if (!this.animator.isAnimatingActor(obj.id)) {
+      if (!this.animator.isAnimatingActor(obj.id) && !this.benchPhysics.isBodyMoving(obj.id)) {
         const worldPos = this.computeWorldPosition(obj, state.objects);
         vis.group.position.set(worldPos.x, worldPos.y, worldPos.z);
         vis.group.rotation.set(obj.pose.rotation.x, obj.pose.rotation.y, obj.pose.rotation.z);
       }
     }
 
+    this.syncAllPhysicsBodies();
     this.setSelectedObject(this.selectedId);
   }
 
@@ -890,20 +1066,21 @@ export class LabSceneManager {
           this.tapPlaceArmed = false;
           dom.style.cursor = 'default';
           this.callbacks.onTapBenchPlace({
-            x: Math.max(-1.45, Math.min(1.45, pt.x)),
+            x: Math.max(BENCH_BOUNDS.minX, Math.min(BENCH_BOUNDS.maxX, pt.x)),
             y: 0.05,
-            z: Math.max(-0.48, Math.min(0.48, pt.z))
+            z: Math.max(BENCH_BOUNDS.minZ, Math.min(BENCH_BOUNDS.maxZ, pt.z))
           });
           return;
         }
       }
 
-      // Check spawned Manifest apparatus first (supports sub-mesh organ inspection + dragging!)
+      // Check spawned Manifest apparatus first (supports sub-mesh organ inspection + dragging + collision physics!)
       const manifestHit = this.findHitManifestInfo();
       if (manifestHit) {
         this.selectedManifestId = manifestHit.inst.instanceId;
         this.assetManager.inspectClickedSubMesh(manifestHit.inst, manifestHit.hitMesh, manifestHit.point);
         this.draggingManifestId = manifestHit.inst.instanceId;
+        this.benchPhysics.beginDrag(manifestHit.inst.instanceId);
         this.controls.enabled = false;
         dom.setPointerCapture(e.pointerId);
         this.callbacks.onManifestStateChanged?.();
@@ -918,6 +1095,7 @@ export class LabSceneManager {
         const obj = this.latestState?.objects.find((o) => o.id === hitId);
         if (obj && !obj.containerId && obj.type !== 'cart') {
           this.draggingId = hitId;
+          this.benchPhysics.beginDrag(hitId);
           this.controls.enabled = false;
           dom.setPointerCapture(e.pointerId);
         }
@@ -936,11 +1114,10 @@ export class LabSceneManager {
         if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
           const inst = this.manifestInstances.get(this.draggingManifestId);
           if (inst) {
-            inst.group.position.set(
-              Math.max(-1.45, Math.min(1.45, pt.x)),
-              TABLE_TOP_Y,
-              Math.max(-0.48, Math.min(0.48, pt.z))
-            );
+            const nx = Math.max(BENCH_BOUNDS.minX, Math.min(BENCH_BOUNDS.maxX, pt.x));
+            const nz = Math.max(BENCH_BOUNDS.minZ, Math.min(BENCH_BOUNDS.maxZ, pt.z));
+            inst.group.position.set(nx, TABLE_TOP_Y, nz);
+            this.benchPhysics.notifyDragMove(this.draggingManifestId, nx, nz);
           }
         }
         return;
@@ -952,11 +1129,12 @@ export class LabSceneManager {
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const pt = new THREE.Vector3();
       if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
-        const clampedX = Math.max(-1.45, Math.min(1.45, pt.x));
-        const clampedZ = Math.max(-0.48, Math.min(0.48, pt.z));
+        const clampedX = Math.max(BENCH_BOUNDS.minX, Math.min(BENCH_BOUNDS.maxX, pt.x));
+        const clampedZ = Math.max(BENCH_BOUNDS.minZ, Math.min(BENCH_BOUNDS.maxZ, pt.z));
         const vis = this.visuals.get(this.draggingId);
         if (vis) {
           vis.group.position.set(clampedX, 0.002, clampedZ);
+          this.benchPhysics.notifyDragMove(this.draggingId, clampedX, clampedZ);
         }
       }
     });
@@ -965,6 +1143,7 @@ export class LabSceneManager {
 
     const endDrag = (e: PointerEvent) => {
       if (this.draggingManifestId) {
+        this.benchPhysics.endDrag(this.draggingManifestId);
         this.draggingManifestId = null;
         this.controls.enabled = true;
         try {
@@ -976,6 +1155,7 @@ export class LabSceneManager {
       }
       if (!this.draggingId) return;
       const id = this.draggingId;
+      this.benchPhysics.endDrag(id);
       this.draggingId = null;
       this.controls.enabled = true;
       try {
@@ -1106,8 +1286,13 @@ export class LabSceneManager {
             if (this.animator.isAnimatingActor(obj.id) || this.draggingId === obj.id) continue;
             const vis = this.visuals.get(obj.id);
             if (!vis) continue;
+            const prevX = vis.group.position.x;
             const wp = this.computeWorldPosition(obj, this.latestState.objects);
             vis.group.position.set(wp.x, wp.y, wp.z);
+            if (obj.type === 'cart') {
+              const speedX = (wp.x - prevX) / Math.max(0.008, dt);
+              this.benchPhysics.notifyCartSweep(obj.id, wp.x, wp.z, speedX);
+            }
           }
         }
       }
@@ -1117,6 +1302,8 @@ export class LabSceneManager {
         vis?.update(obj, elapsed, this.lowSpec);
       }
     }
+
+    this.benchPhysics.step(dt);
 
     for (const inst of this.manifestInstances.values()) {
       inst.proceduralCtrl?.update?.(dt, elapsed);
@@ -1142,6 +1329,7 @@ export class LabSceneManager {
     this.animator.dispose();
     this.hands.dispose();
     this.clearAllManifestInstances();
+    this.benchPhysics.dispose();
     this.assetManager.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();

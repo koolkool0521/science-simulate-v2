@@ -211,13 +211,14 @@ export type CommandAction =
   | 'dismiss_failure'
   | 'switch_task'
   | 'reset_bench_for_task'
+  | 'spill_container'
   | 'set_mode'
   | 'record_observation'
   | 'reset_room';
 
 export interface Command {
   action: CommandAction;
-  source?: 'chat' | 'drag' | 'tap' | 'keyboard' | 'ui' | 'test';
+  source?: 'chat' | 'drag' | 'tap' | 'keyboard' | 'ui' | 'physics' | 'test';
   // Common targets
   id?: string;
   from?: string;
