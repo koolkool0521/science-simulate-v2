@@ -31,6 +31,7 @@ import type {
 } from '../render/AssetManager.ts';
 import type { AdventureStateSnapshot, CarriedToolState, WebStationKind } from '../render/KidScientistAdventure.ts';
 import type { ReactionParticleMode } from '../render/LabParticleSystem.ts';
+import type { ThermalObjectState } from '../render/ToolInteractionSystem.ts';
 import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
 import {
   getTaskBriefGuideKo,
@@ -59,6 +60,12 @@ export interface ManifestUiActions {
   onSetManifestTemp: (tempC: number) => void;
   onSetManifestReaction: (mode: ReactionParticleMode | null, colorHex?: number) => void;
   onTriggerManifestGlbAction?: (actionId: string) => void;
+  getThermalState?: (instanceId: string) => ThermalObjectState | undefined;
+  isFlammable?: (assetId: string) => boolean;
+  onRotateManifest90?: () => void;
+  onTipManifestOver?: () => void;
+  onFocusManifest?: () => void;
+  onSmartManifestInteract?: (action: 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel') => void;
 }
 
 export interface HudCallbacks {
@@ -90,7 +97,7 @@ export interface HudCallbacks {
   onOpenLivingAnatomy: () => void;
   onToggleFirstPersonHands: (enabled: boolean) => void;
   onCleanBenchSpills?: () => void;
-  getBenchPhysicsSummary?: () => { tippedCount: number; puddleCount: number };
+  getBenchPhysicsSummary?: () => { tippedCount: number; puddleCount: number; fireCount: number };
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
 }
@@ -849,13 +856,13 @@ export class HudController {
       <small style="color:var(--muted)">전체 질량 보존: ${sysMass.toFixed(2)} g</small>
     `;
 
-    const phys = this.callbacks.getBenchPhysicsSummary?.() ?? { tippedCount: 0, puddleCount: 0 };
-    const spillAlertCount = phys.tippedCount + phys.puddleCount;
+    const phys = this.callbacks.getBenchPhysicsSummary?.() ?? { tippedCount: 0, puddleCount: 0, fireCount: 0 };
+    const spillAlertCount = phys.tippedCount + phys.puddleCount + phys.fireCount;
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
       <button class="btn sm grape" id="btn-bar-reagents">🧪 시약함</button>
-      <button class="btn sm ${spillAlertCount > 0 ? 'danger' : ''}" id="btn-clean-spills" title="넘어진 기구를 바로 세우고 쏟아진 용액을 깨끗이 닦습니다">
-        🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}
+      <button class="btn sm ${spillAlertCount > 0 ? 'danger' : ''}" id="btn-clean-spills" title="화재를 소화하고 넘어진 기구를 바로 세우며 쏟아진 용액을 깨끗이 닦습니다">
+        ${phys.fireCount > 0 ? `🧯 소화 · 닦고 세우기 (🔥${phys.fireCount})` : `🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}`}
       </button>
       <button class="btn sm ${this.firstPersonHandsOn ? 'active' : ''}" id="btn-toggle-fp-hands">🖐️ 1인칭 손 ${this.firstPersonHandsOn ? 'ON' : 'OFF'}</button>
       <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
@@ -1127,6 +1134,12 @@ export class HudController {
   private renderRightPanel(state: RoomState): void {
     const el = this.root.querySelector('#right-panel')!;
     const selected = this.selectedId ? state.objects.find((o) => o.id === this.selectedId) ?? null : null;
+    const ma = this.callbacks.manifestActions;
+    const selectedManifestId = ma?.getSelectedManifestId() ?? null;
+    const selectedManifest =
+      !selected && selectedManifestId
+        ? ma?.getSpawnedInstances().find((s) => s.instanceId === selectedManifestId) ?? null
+        : null;
     const latestNotice = state.statusLog[0];
 
     const feedbackBanner =
@@ -1164,7 +1177,13 @@ export class HudController {
       ${mistakeBadge}
       <div class="card" id="inspector-card">
         <h3>🖐️ 선택한 도구 사용하기</h3>
-        ${selected ? this.buildInspectorHtml(selected, state) : '<p style="margin:0;color:var(--muted);font-weight:700">👆 3D 실험대 위의 도구를 톡! 눌러서 바로 실험해 보세요!</p>'}
+        ${
+          selected
+            ? this.buildInspectorHtml(selected, state)
+            : selectedManifest
+            ? this.buildManifestInspectorHtml(selectedManifest)
+            : '<p style="margin:0;color:var(--muted);font-weight:700">👆 3D 실험대 위의 도구(.glb 포함)를 톡! 눌러서 바로 조작해 보세요!</p>'
+        }
       </div>
 
       <div class="card">
@@ -1215,6 +1234,9 @@ export class HudController {
     `;
 
     this.bindInspectorEvents(el, selected, state);
+    if (selectedManifest) {
+      this.bindManifestInspectorEvents(el, selectedManifest);
+    }
 
     el.querySelector('#btn-save-obs')?.addEventListener('click', () => {
       const noteEl = el.querySelector('#obs-note') as HTMLTextAreaElement;
@@ -1228,6 +1250,194 @@ export class HudController {
         note: noteEl.value,
         classification
       });
+    });
+  }
+
+  private buildManifestInspectorHtml(inst: SpawnedManifestInstance): string {
+    const ma = this.callbacks.manifestActions;
+    const ts = ma?.getThermalState?.(inst.instanceId);
+    const flammable = ma?.isFlammable?.(inst.assetId) ?? false;
+    const glbActions = inst.glbCtrl?.getActions() ?? [];
+    const hasLiquid = Boolean(inst.proceduralCtrl?.setLiquid);
+    const hasTemp = Boolean(inst.proceduralCtrl?.setTemperatureC);
+    const hasReaction = Boolean(inst.proceduralCtrl?.setReactionEffect);
+
+    const tempVal = ts ? ts.tempC : 25;
+    const statusChip = ts?.isBurning
+      ? '<span style="background:#ffe3e3;color:#c92a2a;padding:2px 8px;border-radius:99px;font-weight:800">🔥 불이 붙어 타는 중!</span>'
+      : ts?.isBoiling
+      ? '<span style="background:#fff3bf;color:#d9480f;padding:2px 8px;border-radius:99px;font-weight:800">🫧 끓는 중! (100℃)</span>'
+      : ts?.isHeated
+      ? '<span style="background:#fff4e6;color:#e8590c;padding:2px 8px;border-radius:99px;font-weight:800">🔥 가열 중</span>'
+      : flammable
+      ? '<span style="background:#fff9db;color:#b05a00;padding:2px 8px;border-radius:99px;font-weight:700">⚠️ 가연성 (불 주의)</span>'
+      : '<span style="background:#e7f5ff;color:#1864ab;padding:2px 8px;border-radius:99px;font-weight:700">✅ 안정 상태</span>';
+
+    const smartBtns: string[] = [];
+    if (inst.assetId === 'alcohol_lamp') {
+      smartBtns.push('<button type="button" class="btn sm primary" data-smart-act="lamp_under_tripod">🔥 삼발이 아래로 놓기</button>');
+    } else if (inst.assetId === 'gas_lighter') {
+      smartBtns.push('<button type="button" class="btn sm primary" data-smart-act="ignite_lamp">⚡ 알코올램프에 불 붙이기</button>');
+    } else if (inst.assetId !== 'tripod_gauze') {
+      smartBtns.push('<button type="button" class="btn sm primary" data-smart-act="mount_tripod">⬆️ 삼발이 위에 올리기</button>');
+    }
+    if (hasLiquid) {
+      smartBtns.push('<button type="button" class="btn sm mint" data-smart-act="filter_funnel">⏳ 깔때기에 부어 거르기</button>');
+    }
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div style="font-family:var(--font-display);font-size:19px;color:#1f3d5c">${inst.entry.name}</div>
+        <button type="button" class="btn sm danger" id="btn-right-manifest-delete">🗑️ 치우기</button>
+      </div>
+      <div style="font-size:13px;font-weight:700;color:var(--muted);background:#f3f8ff;padding:8px 10px;border-radius:12px;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
+          <span>🌡️ 현재 온도: <b>${tempVal.toFixed(1)} ℃</b></span>
+          ${statusChip}
+        </div>
+        <small>💡 드래그해 다른 도구와 부딪히거나 삼발이·깔때기·램프 근처에 놓아 상호작용해 보세요!</small>
+      </div>
+
+      ${
+        glbActions.length > 0
+          ? `
+        <div class="step-box">
+          <div class="step-title">🎬 전용 동작 · 모션 실행</div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${glbActions
+              .map((act) => {
+                const isOn = inst.glbCtrl?.isActionActive(act.id) ?? false;
+                return `<button type="button" class="btn lg ${isOn ? 'mint' : 'primary'}" data-right-glb-action="${act.id}" style="color:#ffffff">
+                  ${act.icon} ${act.labelKo}${act.toggle ? (isOn ? ' (켜짐 ON)' : ' (꺼짐 OFF)') : ''}
+                </button>`;
+              })
+              .join('')}
+          </div>
+        </div>`
+          : ''
+      }
+
+      ${
+        smartBtns.length > 0
+          ? `
+        <div class="step-box">
+          <div class="step-title">🔗 다른 도구와 상호작용</div>
+          <div class="inspector-row" style="flex-wrap:wrap">
+            ${smartBtns.join('')}
+          </div>
+        </div>`
+          : ''
+      }
+
+      ${
+        hasLiquid || hasReaction || hasTemp
+          ? `
+        <div class="step-box">
+          <div class="step-title">🧪 액체 · 반응 · 눈금 제어</div>
+          ${
+            hasLiquid
+              ? `
+            <label style="font-size:12px;font-weight:700">액체 수위 (${this.manifestLiquidPct}%)
+              <input type="range" id="right-manifest-liq" min="0" max="100" value="${this.manifestLiquidPct}" style="width:100%" />
+            </label>
+            <div class="inspector-row" style="flex-wrap:wrap">
+              <button type="button" class="btn sm" data-right-liq-color="0xef4444">🔴 산성</button>
+              <button type="button" class="btn sm" data-right-liq-color="0x7b4ba6">🟣 중성</button>
+              <button type="button" class="btn sm" data-right-liq-color="0xfacc15">🟡 염기</button>
+              <button type="button" class="btn sm" data-right-liq-color="0x4fc3f7">💧 물</button>
+            </div>`
+              : ''
+          }
+          ${
+            hasReaction
+              ? `
+            <div class="inspector-row" style="flex-wrap:wrap">
+              <button type="button" class="btn sm" data-right-particle="bubbles">🫧 기포</button>
+              <button type="button" class="btn sm" data-right-particle="steam">☁️ 수증기</button>
+              <button type="button" class="btn sm" data-right-particle="smoke">🌋 연기</button>
+              <button type="button" class="btn sm" data-right-particle="off">⏹️ 정지</button>
+            </div>`
+              : ''
+          }
+          ${
+            hasTemp
+              ? `
+            <label style="font-size:12px;font-weight:700">온도 조절 (${this.manifestTempC}℃)
+              <input type="range" id="right-manifest-temp" min="-10" max="100" value="${this.manifestTempC}" style="width:100%" />
+            </label>`
+              : ''
+          }
+        </div>`
+          : ''
+      }
+
+      <div class="inspector-row" style="flex-wrap:wrap">
+        <button type="button" class="btn sm" id="btn-right-manifest-rotate">🔄 90° 회전</button>
+        <button type="button" class="btn sm" id="btn-right-manifest-focus">🔍 가까이 보기</button>
+        <button type="button" class="btn sm danger" id="btn-right-manifest-tip">💥 넘어뜨리기 테스트</button>
+      </div>
+    `;
+  }
+
+  private bindManifestInspectorEvents(el: Element, inst: SpawnedManifestInstance): void {
+    const ma = this.callbacks.manifestActions;
+    if (!ma) return;
+
+    el.querySelector('#btn-right-manifest-delete')?.addEventListener('click', () => {
+      ma.onDeleteManifest(inst.instanceId);
+    });
+    el.querySelector('#btn-right-manifest-rotate')?.addEventListener('click', () => {
+      ma.onRotateManifest90?.();
+    });
+    el.querySelector('#btn-right-manifest-focus')?.addEventListener('click', () => {
+      ma.onFocusManifest?.();
+    });
+    el.querySelector('#btn-right-manifest-tip')?.addEventListener('click', () => {
+      ma.onTipManifestOver?.();
+    });
+
+    el.querySelectorAll('[data-right-glb-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actId = btn.getAttribute('data-right-glb-action');
+        if (actId) ma.onTriggerManifestGlbAction?.(actId);
+      });
+    });
+
+    el.querySelectorAll('[data-smart-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.getAttribute('data-smart-act') as 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel';
+        if (act) ma.onSmartManifestInteract?.(act);
+      });
+    });
+
+    const liqRange = el.querySelector('#right-manifest-liq') as HTMLInputElement | null;
+    liqRange?.addEventListener('input', () => {
+      this.manifestLiquidPct = Number(liqRange.value);
+      ma.onSetManifestLiquid(this.manifestLiquidPct / 100, this.manifestLiquidColor);
+    });
+    el.querySelectorAll('[data-right-liq-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = Number(btn.getAttribute('data-right-liq-color'));
+        if (!Number.isNaN(hex)) {
+          this.manifestLiquidColor = hex;
+          if (this.manifestLiquidPct < 10) this.manifestLiquidPct = 60;
+          ma.onSetManifestLiquid(this.manifestLiquidPct / 100, this.manifestLiquidColor);
+        }
+      });
+    });
+    el.querySelectorAll('[data-right-particle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-right-particle');
+        if (mode === 'off') ma.onSetManifestReaction(null);
+        else if (mode === 'bubbles' || mode === 'steam' || mode === 'smoke' || mode === 'wind') {
+          ma.onSetManifestReaction(mode);
+        }
+      });
+    });
+    const tempRange = el.querySelector('#right-manifest-temp') as HTMLInputElement | null;
+    tempRange?.addEventListener('input', () => {
+      this.manifestTempC = Number(tempRange.value);
+      ma.onSetManifestTemp(this.manifestTempC);
     });
   }
 

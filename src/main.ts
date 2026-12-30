@@ -8,6 +8,7 @@ import {
 import { type AstroCommand, AstronomyEngine, type AstronomyState, type SunlightHandoffPayload } from './core/astronomy.ts';
 import { TASKS_BY_ID } from './core/catalog.ts';
 import { type ActiveSessionContext, ClassroomStore, type StudentSessionRecord } from './core/classroom.ts';
+import { createMistakeRecord } from './core/diagnostics.ts';
 import { type EarthCommand, EarthEngine, type EarthState, type WeatherHandoffToRoomD } from './core/earth.ts';
 import { ScienceLabEngine } from './core/engine.ts';
 import { FirebaseClassroomAdapter } from './core/firebaseSync.ts';
@@ -455,7 +456,7 @@ const hud = new HudController(appRoot, {
     sceneA?.cleanAllSpillsAndStandAll();
     refreshAll(false);
   },
-  getBenchPhysicsSummary: () => sceneA?.getBenchPhysicsSummary() ?? { tippedCount: 0, puddleCount: 0 },
+  getBenchPhysicsSummary: () => sceneA?.getBenchPhysicsSummary() ?? { tippedCount: 0, puddleCount: 0, fireCount: 0 },
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -532,6 +533,31 @@ const hud = new HudController(appRoot, {
           tick: st.tick,
           severity: 'info',
           code: 'GLB_ACTION',
+          message: msg
+        });
+        refreshAll(false);
+      }
+    },
+    getThermalState: (instanceId) => sceneA?.getManifestThermalState(instanceId),
+    isFlammable: (assetId) => sceneA?.isManifestFlammable(assetId) ?? false,
+    onRotateManifest90: () => {
+      sceneA?.rotateSelectedManifest90();
+    },
+    onTipManifestOver: () => {
+      sceneA?.tipSelectedManifestOver();
+    },
+    onFocusManifest: () => {
+      sceneA?.focusSelectedManifest();
+    },
+    onSmartManifestInteract: (action) => {
+      const msg = sceneA?.runSelectedManifestSmartInteraction(action);
+      if (msg) {
+        const st = engineA.getState();
+        st.statusLog.unshift({
+          id: `smart-${Date.now()}`,
+          tick: st.tick,
+          severity: msg.includes('⚠️') ? 'warning' : 'info',
+          code: 'SMART_INTERACT',
           message: msg
         });
         refreshAll(false);
@@ -686,6 +712,19 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
         message: alertKo
       });
     }
+    refreshAll(false);
+  },
+  onFireHazard: (code, messageKo) => {
+    const st = engineA.getState();
+    const rec = createMistakeRecord(code, 'A', st.activeTaskId, st.tick, undefined, messageKo);
+    st.mistakes.unshift(rec);
+    st.statusLog.unshift({
+      id: `fire-${Date.now()}`,
+      tick: st.tick,
+      severity: 'blocked',
+      code,
+      message: messageKo
+    });
     refreshAll(false);
   }
 });

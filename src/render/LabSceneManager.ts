@@ -25,6 +25,7 @@ import {
 } from './KidScientistAdventure.ts';
 import type { ReactionParticleMode } from './LabParticleSystem.ts';
 import { LivingHumanAnatomy } from './LivingHumanAnatomy.ts';
+import { type ThermalObjectState, ToolInteractionSystem } from './ToolInteractionSystem.ts';
 import {
   addToonOutline,
   createToonMaterial,
@@ -45,6 +46,7 @@ export interface SceneInteractionCallbacks {
   onManifestStateChanged?: () => void;
   onContainerSpilled?: (id: string, labelKo: string, volume_mL: number) => void;
   onBenchPhysicsChanged?: (tippedCount: number, puddleCount: number, alertKo?: string) => void;
+  onFireHazard?: (code: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE', messageKo: string) => void;
 }
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.72, 2.38);
@@ -64,10 +66,13 @@ export class LabSceneManager {
   private visuals = new Map<string, ApparatusVisual>();
   private assetManager: AssetManager;
   private benchPhysics: BenchPhysicsSystem;
+  private toolInteractions: ToolInteractionSystem;
   private manifestInstances = new Map<string, SpawnedManifestInstance>();
   private manifestLiquidState = new Map<string, { fraction: number; colorHex: number }>();
   private manifestSpawnCounter = 0;
   private selectedManifestId: string | null = null;
+  private pendingManifestDragId: string | null = null;
+  private manifestDownScreen: { x: number; y: number } | null = null;
   private draggingManifestId: string | null = null;
   private hoveredRoot: THREE.Object3D | null = null;
   private hoverTooltipObj: CSS2DObject;
@@ -148,6 +153,21 @@ export class LabSceneManager {
     this.assetManager = new AssetManager(() => this.callbacks.onManifestStateChanged?.());
     void this.assetManager.probeAllGlbAvailability();
 
+    this.toolInteractions = new ToolInteractionSystem(this.scene, {
+      onAlert: (messageKo, _sev, hazardCode) => {
+        if (hazardCode) {
+          this.callbacks.onFireHazard?.(hazardCode, messageKo);
+        } else {
+          this.callbacks.onBenchPhysicsChanged?.(
+            this.benchPhysics.getTippedCount(),
+            this.benchPhysics.getPuddleCount() + this.toolInteractions.getActiveFireCount(),
+            messageKo
+          );
+        }
+      },
+      onStateChanged: () => this.callbacks.onManifestStateChanged?.()
+    });
+
     this.benchPhysics = new BenchPhysicsSystem(this.scene, {
       onEngineBodyPushed: (id, x, z) => {
         const obj = this.latestState?.objects.find((o) => o.id === id);
@@ -161,6 +181,11 @@ export class LabSceneManager {
           this.callbacks.onContainerSpilled?.(info.id, info.labelKo, info.volume_mL);
         } else {
           const inst = this.manifestInstances.get(info.id);
+          if (inst?.assetId === 'alcohol_lamp' && inst.glbCtrl?.isActionActive('ignite')) {
+            // LIT ALCOHOL LAMP TIPPED OVER -> REAL BENCH ALCOHOL FIRE!!
+            this.toolInteractions.spawnBenchAlcoholFire(inst.group.position.x, inst.group.position.z, inst.entry.name);
+            return;
+          }
           inst?.proceduralCtrl?.setLiquid?.(0, info.colorHex);
           this.manifestLiquidState.set(info.id, { fraction: 0, colorHex: info.colorHex });
           this.callbacks.onBenchPhysicsChanged?.(
@@ -599,7 +624,7 @@ export class LabSceneManager {
       inst.proceduralCtrl.setLiquid(0.45, 0x4fc3f7);
     }
     this.syncAllPhysicsBodies();
-    this.selectedManifestId = instanceId;
+    this.selectManifestInstance(instanceId);
 
     // Automatically focus Workbench view so student immediately sees the spawned apparatus!
     if (this.adventure.isExploreMode()) {
@@ -611,6 +636,16 @@ export class LabSceneManager {
 
   selectManifestInstance(instanceId: string | null): void {
     this.selectedManifestId = instanceId;
+    if (instanceId) {
+      this.selectedId = null;
+      this.setSelectedObject(null);
+    }
+    for (const [id, inst] of this.manifestInstances.entries()) {
+      const ring = inst.group.getObjectByName('manifest-selection-ring') as THREE.Mesh | undefined;
+      if (ring) {
+        (ring.material as THREE.MeshBasicMaterial).opacity = id === instanceId ? 0.95 : 0;
+      }
+    }
     this.callbacks.onManifestStateChanged?.();
   }
 
@@ -644,13 +679,93 @@ export class LabSceneManager {
 
   cleanAllSpillsAndStandAll(): void {
     this.benchPhysics.cleanAllSpillsAndStandAll();
+    this.toolInteractions.extinguishAllFires(this.manifestInstances);
   }
 
-  getBenchPhysicsSummary(): { tippedCount: number; puddleCount: number } {
+  getBenchPhysicsSummary(): { tippedCount: number; puddleCount: number; fireCount: number } {
     return {
       tippedCount: this.benchPhysics.getTippedCount(),
-      puddleCount: this.benchPhysics.getPuddleCount()
+      puddleCount: this.benchPhysics.getPuddleCount(),
+      fireCount: this.toolInteractions.getActiveFireCount()
     };
+  }
+
+  getManifestThermalState(instanceId: string): ThermalObjectState | undefined {
+    return this.toolInteractions.getThermalState(instanceId);
+  }
+
+  isManifestFlammable(assetId: string): boolean {
+    return this.toolInteractions.isFlammableAsset(assetId);
+  }
+
+  rotateSelectedManifest90(): void {
+    if (!this.selectedManifestId) return;
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    if (!inst) return;
+    inst.group.rotation.y += Math.PI / 2;
+  }
+
+  tipSelectedManifestOver(): void {
+    if (!this.selectedManifestId) return;
+    this.syncAllPhysicsBodies();
+    this.benchPhysics.knockOverBody(this.selectedManifestId);
+  }
+
+  focusSelectedManifest(): void {
+    if (!this.selectedManifestId) return;
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    if (!inst) return;
+    const p = inst.group.position;
+    this.controls.target.set(p.x, p.y + inst.entry.targetHeightM * 0.45, p.z);
+    this.camera.position.set(p.x + 0.34, p.y + 0.48, p.z + 0.64);
+    this.controls.update();
+  }
+
+  /**
+   * 1-Click smart cross-tool interaction actions from the Right Inspector!
+   */
+  runSelectedManifestSmartInteraction(action: 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel'): string {
+    if (!this.selectedManifestId) return '';
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    if (!inst) return '';
+
+    if (action === 'mount_tripod') {
+      const tripod = [...this.manifestInstances.values()].find((m) => m.assetId === 'tripod_gauze');
+      if (!tripod) return '⚠️ 먼저 도감에서 [삼발이 · 쇠그물]을 꺼내 주세요!';
+      inst.group.position.set(tripod.group.position.x, TABLE_TOP_Y + tripod.entry.targetHeightM * 0.99, tripod.group.position.z);
+      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+      this.syncAllPhysicsBodies();
+      return `⬆️ ${inst.entry.name}을(를) 삼발이 쇠그물 위에 올렸습니다!`;
+    }
+
+    if (action === 'lamp_under_tripod') {
+      const tripod = [...this.manifestInstances.values()].find((m) => m.assetId === 'tripod_gauze');
+      if (!tripod) return '⚠️ 먼저 도감에서 [삼발이 · 쇠그물]을 꺼내 주세요!';
+      inst.group.position.set(tripod.group.position.x, TABLE_TOP_Y, tripod.group.position.z);
+      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+      this.syncAllPhysicsBodies();
+      return '🔥 알코올램프를 삼발이 아래 중앙에 놓았습니다!';
+    }
+
+    if (action === 'ignite_lamp') {
+      const lamp = [...this.manifestInstances.values()].find((m) => m.assetId === 'alcohol_lamp');
+      if (!lamp) return '⚠️ 먼저 도감에서 [알코올램프]를 꺼내 주세요!';
+      inst.glbCtrl?.triggerAction('spark');
+      if (!lamp.glbCtrl?.isActionActive('ignite')) {
+        lamp.glbCtrl?.triggerAction('ignite');
+      }
+      this.callbacks.onManifestStateChanged?.();
+      return '⚡ 가스 점화기 불꽃으로 알코올램프에 불을 붙였습니다!';
+    }
+
+    if (action === 'filter_funnel') {
+      const funnel = [...this.manifestInstances.values()].find((m) => m.assetId === 'funnel_filter');
+      if (!funnel) return '⚠️ 먼저 도감에서 [깔때기 · 거름종이 스탠드]를 꺼내 주세요!';
+      this.toolInteractions.triggerFunnelFiltration(inst, funnel, this.manifestInstances);
+      return '';
+    }
+
+    return '';
   }
 
   private syncAllPhysicsBodies(): void {
@@ -730,7 +845,9 @@ export class LabSceneManager {
       const liq = this.manifestLiquidState.get(inst.instanceId);
       const h = inst.entry.targetHeightM;
       const isGlass = Boolean(inst.proceduralCtrl?.setLiquid);
-      const isStableHeavy = ['electronic_scale', 'balance_scale', 'rock_specimens', 'volcano_model', 'strata_block'].includes(inst.assetId);
+      const isAlcoholLamp = inst.assetId === 'alcohol_lamp';
+      const isStableHeavy = ['electronic_scale', 'balance_scale', 'rock_specimens', 'volcano_model', 'strata_block', 'tripod_gauze'].includes(inst.assetId);
+      const ts = this.toolInteractions.getThermalState(inst.instanceId);
       let chemTag: BenchChemicalTag = 'neutral';
       if (liq?.colorHex === 0xef4444) chemTag = 'acid';
       else if (liq?.colorHex === 0x7b4ba6) chemTag = 'indicator';
@@ -744,16 +861,18 @@ export class LabSceneManager {
         radius: Math.max(0.048, Math.min(0.11, h * 0.36)),
         height: h,
         mass_g: isStableHeavy ? 800 : 140,
-        tippable: !isStableHeavy,
-        tipSpeedThreshold: h >= 0.16 ? 0.18 : 0.26,
-        hasLiquid: isGlass && Boolean(liq && liq.fraction > 0.04),
-        liquidVolume_mL: liq ? liq.fraction * 180 : 0,
-        liquidColorHex: liq?.colorHex ?? 0x4fc3f7,
-        chemicalTag: chemTag
+        tippable: !isStableHeavy && !ts?.mountedOnTripodId,
+        tipSpeedThreshold: isAlcoholLamp ? 0.16 : h >= 0.16 ? 0.18 : 0.26,
+        hasLiquid: isAlcoholLamp || (isGlass && Boolean(liq && liq.fraction > 0.04)),
+        liquidVolume_mL: isAlcoholLamp ? 60 : liq ? liq.fraction * 180 : 0,
+        liquidColorHex: isAlcoholLamp ? 0x60a5fa : liq?.colorHex ?? 0x4fc3f7,
+        chemicalTag: chemTag,
+        pinned: Boolean(ts?.mountedOnTripodId)
       });
     }
 
     this.benchPhysics.pruneMissingIds(validIds);
+    this.toolInteractions.pruneMissing(validIds);
   }
 
   setSelectedManifestTemperature(tempC: number): void {
@@ -1114,13 +1233,14 @@ export class LabSceneManager {
     const groups = [...this.manifestInstances.values()].map((m) => m.group);
     const hits = this.raycaster.intersectObjects(groups, true);
     if (hits.length === 0) return null;
-    const first = hits[0];
-    let cur: THREE.Object3D | null = first.object;
+    // Prefer an actual visible mesh (so organ sub-mesh clicks stay exact), falling back to generous __hitbox__ proxy!
+    const chosen = hits.find((h) => h.object.name !== '__hitbox__') ?? hits[0];
+    let cur: THREE.Object3D | null = chosen.object;
     while (cur) {
       if (cur.userData?.manifestInstanceId) {
         const inst = this.manifestInstances.get(cur.userData.manifestInstanceId as string);
-        if (inst && (first.object as THREE.Mesh).isMesh) {
-          return { inst, hitMesh: first.object as THREE.Mesh, point: first.point.clone() };
+        if (inst && (chosen.object as THREE.Mesh).isMesh) {
+          return { inst, hitMesh: chosen.object as THREE.Mesh, point: chosen.point.clone() };
         }
       }
       cur = cur.parent;
@@ -1161,22 +1281,23 @@ export class LabSceneManager {
         }
       }
 
-      // Check spawned Manifest apparatus first (supports sub-mesh organ inspection + dragging + collision physics!)
+      // Check spawned Manifest apparatus first (supports crisp click-select + organ inspection + 6px hysteresis drag!)
       const manifestHit = this.findHitManifestInfo();
       if (manifestHit) {
-        this.selectedManifestId = manifestHit.inst.instanceId;
-        this.assetManager.inspectClickedSubMesh(manifestHit.inst, manifestHit.hitMesh, manifestHit.point);
-        this.draggingManifestId = manifestHit.inst.instanceId;
-        this.benchPhysics.beginDrag(manifestHit.inst.instanceId);
+        this.selectManifestInstance(manifestHit.inst.instanceId);
+        if (manifestHit.hitMesh.name !== '__hitbox__') {
+          this.assetManager.inspectClickedSubMesh(manifestHit.inst, manifestHit.hitMesh, manifestHit.point);
+        }
+        this.pendingManifestDragId = manifestHit.inst.instanceId;
+        this.manifestDownScreen = { x: e.clientX, y: e.clientY };
         this.controls.enabled = false;
         dom.setPointerCapture(e.pointerId);
-        this.callbacks.onManifestStateChanged?.();
         return;
       }
 
       const hitId = this.findHitObjectId();
       if (hitId) {
-        this.selectedManifestId = null;
+        this.selectManifestInstance(null);
         this.callbacks.onSelectObject(hitId);
         // Separate object drag from camera orbit! (00_README.md tablet requirement)
         const obj = this.latestState?.objects.find((o) => o.id === hitId);
@@ -1187,14 +1308,22 @@ export class LabSceneManager {
           dom.setPointerCapture(e.pointerId);
         }
       } else {
-        this.selectedManifestId = null;
+        this.selectManifestInstance(null);
         this.callbacks.onSelectObject(null);
-        this.callbacks.onManifestStateChanged?.();
       }
     });
 
     dom.addEventListener('pointermove', (e) => {
       this.updatePointerFromEvent(e);
+      if (this.pendingManifestDragId && this.manifestDownScreen && !this.draggingManifestId) {
+        const movedPx = Math.hypot(e.clientX - this.manifestDownScreen.x, e.clientY - this.manifestDownScreen.y);
+        if (movedPx >= 6) {
+          this.draggingManifestId = this.pendingManifestDragId;
+          this.benchPhysics.beginDrag(this.draggingManifestId);
+        } else {
+          return;
+        }
+      }
       if (this.draggingManifestId) {
         this.raycaster.setFromCamera(this.pointer, this.camera);
         const pt = new THREE.Vector3();
@@ -1229,14 +1358,24 @@ export class LabSceneManager {
     dom.addEventListener('pointerleave', () => this.clearHoverFeedback());
 
     const endDrag = (e: PointerEvent) => {
-      if (this.draggingManifestId) {
-        this.benchPhysics.endDrag(this.draggingManifestId);
+      if (this.pendingManifestDragId || this.draggingManifestId) {
+        const draggedId = this.draggingManifestId;
+        this.pendingManifestDragId = null;
+        this.manifestDownScreen = null;
         this.draggingManifestId = null;
         this.controls.enabled = true;
         try {
           dom.releasePointerCapture(e.pointerId);
         } catch {
           // ignore
+        }
+        if (draggedId) {
+          this.benchPhysics.endDrag(draggedId);
+          const inst = this.manifestInstances.get(draggedId);
+          if (inst) {
+            this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+            this.syncAllPhysicsBodies();
+          }
         }
         return;
       }
@@ -1391,6 +1530,7 @@ export class LabSceneManager {
     }
 
     this.benchPhysics.step(dt);
+    this.toolInteractions.update(dt, elapsed, this.manifestInstances);
 
     for (const inst of this.manifestInstances.values()) {
       inst.proceduralCtrl?.update?.(dt, elapsed);
@@ -1423,6 +1563,7 @@ export class LabSceneManager {
     this.animator.dispose();
     this.hands.dispose();
     this.clearAllManifestInstances();
+    this.toolInteractions.dispose();
     this.benchPhysics.dispose();
     this.assetManager.dispose();
     this.resizeObserver.disconnect();

@@ -293,6 +293,16 @@ export class BenchPhysicsSystem {
   }
 
   /**
+   * Explicitly knocks over a body along a slight push direction (for physical fall/spill testing & demonstration).
+   */
+  knockOverBody(id: string, dirX = 0.85, dirZ = 0.52): void {
+    const b = this.bodies.get(id);
+    if (!b || b.pinned) return;
+    if (b.state !== 'upright') return;
+    this.triggerTip(b, dirX, dirZ, 4.2);
+  }
+
+  /**
    * Stands one fallen body back upright cleanly.
    */
   standUpBody(id: string): void {

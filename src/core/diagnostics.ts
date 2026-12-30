@@ -118,6 +118,24 @@ export const DIAGNOSTIC_CATALOG: Record<string, DiagnosticCatalogItem> = {
     scientificReasonKo: '산성·염기성·표백제 시약이 실험대에 쏟아지면 피부 자극이나 의도치 않은 혼합 반응이 일어날 수 있습니다.',
     howToFixKo: '기구 사이에 충분한 간격을 두고 천천히 옮기며, 쏟아진 즉시 "닦고 세우기" 버튼으로 안전하게 정리하세요.',
     visualEffect: 'spill'
+  },
+  HAZARD_ALCOHOL_FIRE: {
+    code: 'HAZARD_ALCOHOL_FIRE',
+    severity: 'failure',
+    titleKo: '실험 실패 · 알코올램프 전도 화재 발생!',
+    whyFailedKo: '불이 켜진 알코올램프가 다른 도구와 부딪혀 넘어지면서 알코올이 쏟아져 불이 붙었습니다.',
+    scientificReasonKo: '액체 연료인 에탄올(알코올)은 휘발성과 인화성이 매우 높아 불이 붙은 채로 넘어지면 넓은 면적으로 순식간에 불길이 번집니다.',
+    howToFixKo: '즉시 "🧯 소화 · 닦고 세우기" 버튼을 눌러 젖은 걸레로 덮어 불을 끄고, 알코올램프 주변에 불필요한 도구를 치운 뒤 다시 실험하세요.',
+    visualEffect: 'thermal_burst'
+  },
+  HAZARD_FLAMMABLE_FIRE: {
+    code: 'HAZARD_FLAMMABLE_FIRE',
+    severity: 'failure',
+    titleKo: '실험 실패 · 가연성 물체 발화 및 탄화!',
+    whyFailedKo: '종이·나무·식물·플라스틱 등 불에 타기 쉬운 가연성 물체를 가열된 삼발이나 알코올램프 불꽃 가까이 두어 불이 붙었습니다.',
+    scientificReasonKo: '가연성 물질이 발화점 이상의 열을 받으면 산소와 결합해 연소하며 연기와 함께 검게 탄화합니다. 가열 실험에는 내열 유리·도자기 기구만 올려야 합니다.',
+    howToFixKo: '불을 끄고 가연성 물체를 치운 뒤, 삼발이 위에는 내열 비커·삼각플라스크·증발접시만 올려서 가열하세요.',
+    visualEffect: 'thermal_burst'
   }
 };
 

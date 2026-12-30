@@ -190,6 +190,18 @@ export class AssetManager {
     contactDisk.position.set(0, TABLE_TOP_Y + 0.0015, 0);
     contactDisk.raycast = () => {};
     model.add(contactDisk);
+
+    // Generous invisible click/drag hitbox proxy so thin .glb tools (tripod legs, lighter, magnifying glass) are effortless to grab!
+    const hitW = Math.max(0.11, size.x * scaleFactor * 1.15);
+    const hitH = Math.max(0.11, targetHeightM * 1.05);
+    const hitD = Math.max(0.11, size.z * scaleFactor * 1.15);
+    const hitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(hitW, hitH, hitD),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitBox.name = '__hitbox__';
+    hitBox.position.set(0, TABLE_TOP_Y + hitH * 0.5, 0);
+    model.add(hitBox);
   }
 
   private buildSafePlaceholder(entry: ManifestAssetEntry): THREE.Group {
@@ -247,6 +259,23 @@ export class AssetManager {
     wrapper.userData.manifestInstanceId = instanceId;
     wrapper.userData.manifestAssetId = entry.id;
     wrapper.userData.hoverLabelKo = entry.name;
+
+    // Bright cyan-orange selection ring under every spawned manifest/.glb tool!
+    const ringR = Math.max(0.068, Math.min(0.15, entry.targetHeightM * 0.44));
+    const selRing = new THREE.Mesh(
+      new THREE.RingGeometry(ringR, ringR + 0.014, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff922b,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0
+      })
+    );
+    selRing.name = 'manifest-selection-ring';
+    selRing.rotation.x = -Math.PI / 2;
+    selRing.position.y = TABLE_TOP_Y + 0.004;
+    selRing.raycast = () => {};
+    wrapper.add(selRing);
 
     if (entry.type === 'procedural') {
       const ctrl = createProceduralApparatus(entry.id);

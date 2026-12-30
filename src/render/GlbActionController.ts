@@ -81,6 +81,8 @@ export class GlbActionController {
   private compassAngle = 0;
   private compassVel = 0;
   private windAngle = 0;
+  private lampCapProgress = 0; // 0 = parked beside lamp (open), 1 = seated snugly over wick (snuffed!)
+  private snuffSmokeTimer = 0;
 
   constructor(assetId: string, wrapper: THREE.Group, modelRoot: THREE.Object3D) {
     this.assetId = assetId;
@@ -140,7 +142,10 @@ export class GlbActionController {
     if (this.assetId === 'alcohol_lamp' && actionId === 'cap_cover') {
       this.activeToggles.delete('ignite');
       this.onToggleOff('ignite');
-      return '🧯 뚜껑을 덮어 알코올램프 불을 안전하게 껐습니다.';
+      this.ensureParticles('smoke', 0xe2e8f0, new THREE.Vector3(0, 0.14, 0));
+      this.particles?.setActive(true);
+      this.snuffSmokeTimer = 1.4;
+      return '🧯 뚜껑을 덮어 알코올램프 불을 안전하게 껐습니다! (하얀 연기 발생)';
     }
     if (this.assetId === 'gas_lighter' && actionId === 'spark') {
       this.ensurePointLight(0xffa94d, 2.2, 0.7, new THREE.Vector3(0, 0.19, 0));
@@ -306,26 +311,47 @@ export class GlbActionController {
     switch (this.assetId) {
       case 'alcohol_lamp': {
         const lit = this.activeToggles.has('ignite');
+        const targetCap = lit ? 0 : 1;
+        this.lampCapProgress = THREE.MathUtils.lerp(this.lampCapProgress, targetCap, Math.min(1, dt * 6.5));
+
+        if (this.snuffSmokeTimer > 0) {
+          this.snuffSmokeTimer = Math.max(0, this.snuffSmokeTimer - dt);
+          if (this.snuffSmokeTimer === 0 && !lit) {
+            this.particles?.setActive(false);
+          }
+        }
+
+        // Flame stays visible until cap descends almost onto wick!
+        const showFlame = lit && this.lampCapProgress < 0.42;
         for (const fl of this.findParts('flame')) {
-          fl.visible = lit;
-          if (lit) {
+          fl.visible = showFlame;
+          if (showFlame) {
             const base = this.restPoses.get(fl);
             if (base) {
               const flick = 0.88 + Math.sin(elapsed * 22) * 0.14 + Math.cos(elapsed * 37) * 0.08;
-              fl.scale.set(base.scale.x * (0.94 + Math.sin(elapsed * 19) * 0.08), base.scale.y * flick, base.scale.z * (0.94 + Math.cos(elapsed * 21) * 0.08));
+              fl.scale.set(
+                base.scale.x * (0.94 + Math.sin(elapsed * 19) * 0.08),
+                base.scale.y * flick,
+                base.scale.z * (0.94 + Math.cos(elapsed * 21) * 0.08)
+              );
             }
           }
         }
-        if (this.pointLight && lit) {
-          this.pointLight.intensity = 1.6 + Math.sin(elapsed * 24) * 0.35;
+        if (this.pointLight) {
+          this.pointLight.visible = showFlame;
+          if (showFlame) {
+            this.pointLight.intensity = 1.65 + Math.sin(elapsed * 24) * 0.35;
+          }
         }
+        // Smooth parabolic lift-and-cover arc for the brass cap!
         for (const cap of this.findParts('cap')) {
           const base = this.restPoses.get(cap);
           if (!base) continue;
-          const targetX = lit ? base.pos.x : 0;
-          const targetY = lit ? base.pos.y : base.pos.y + 0.095;
-          cap.position.x = THREE.MathUtils.lerp(cap.position.x, targetX, Math.min(1, dt * 8));
-          cap.position.y = THREE.MathUtils.lerp(cap.position.y, targetY, Math.min(1, dt * 8));
+          const u = this.lampCapProgress;
+          const arcLift = Math.sin(u * Math.PI) * 0.125;
+          cap.position.x = THREE.MathUtils.lerp(base.pos.x, 0, u);
+          cap.position.y = THREE.MathUtils.lerp(base.pos.y, base.pos.y + 0.098, u) + arcLift;
+          cap.position.z = THREE.MathUtils.lerp(base.pos.z, 0, u);
         }
         break;
       }
