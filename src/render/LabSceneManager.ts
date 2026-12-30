@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
@@ -24,6 +28,8 @@ import { LivingHumanAnatomy } from './LivingHumanAnatomy.ts';
 import {
   addToonOutline,
   createToonMaterial,
+  getBrushedMetalPbrMaps,
+  getEpoxyBenchPbrMaps,
   makeStylizedChalkboardTexture,
   TABLE_TOP_Y
 } from './ToonMaterials.ts';
@@ -49,6 +55,9 @@ export class LabSceneManager {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
   private labelRenderer: CSS2DRenderer;
   private controls: OrbitControls;
   private timer: THREE.Timer;
@@ -195,6 +204,7 @@ export class LabSceneManager {
     );
     this.controls.enabled = false; // Starts in Kid Scientist Explore Mode!
     this.initHighQualityEnv();
+    this.initPostProcessing(w, h);
     this.setGraphicsQuality('high');
     this.bindPointerEvents();
 
@@ -227,9 +237,14 @@ export class LabSceneManager {
     this.scene.add(fillLight);
 
     // Warm classroom window sunlight accent (High-Quality Mode!)
-    this.warmSunLight = new THREE.DirectionalLight(0xffe6b8, 0.72);
+    this.warmSunLight = new THREE.DirectionalLight(0xffe6b8, 0.78);
     this.warmSunLight.position.set(-4.2, 3.1, 2.0);
     this.scene.add(this.warmSunLight);
+
+    // Subtle cool sky rim light from rear-right for cinema specular depth on glass & characters
+    const rimLight = new THREE.DirectionalLight(0xd0e8ff, 0.55);
+    rimLight.position.set(2.4, 2.6, -3.1);
+    this.scene.add(rimLight);
 
     const texLoader = new THREE.TextureLoader();
 
@@ -278,17 +293,37 @@ export class LabSceneManager {
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Expanded Main Lab Workbench (4.2m × 1.65m) — Chemical-resistant dark top (y = TABLE_TOP_Y) + Toon oak frame!
+    // Expanded Main Lab Workbench (4.2m × 1.65m) — Photorealistic Epoxy PBR (Color + Roughness + Micro-Grain Bump)!
+    const epoxyPbr = getEpoxyBenchPbrMaps();
     const topGeo = new THREE.BoxGeometry(4.2, 0.08, 1.65);
-    const topMat = createToonMaterial(0x283845);
+    const topMat = new THREE.MeshPhysicalMaterial({
+      map: epoxyPbr.map,
+      roughnessMap: epoxyPbr.roughnessMap,
+      bumpMap: epoxyPbr.bumpMap,
+      bumpScale: 0.0025,
+      roughness: 0.48,
+      metalness: 0.06,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.34,
+      envMapIntensity: 1.25
+    });
     const benchTop = new THREE.Mesh(topGeo, topMat);
     benchTop.position.set(0.05, TABLE_TOP_Y - 0.04, 0.05);
     benchTop.receiveShadow = true;
     this.scene.add(benchTop);
 
-    // Subtle dark rubber protective lab mat center
+    // Satin dark anti-slip chemical lab mat with micro-grain roughness
     const matGeo = new THREE.BoxGeometry(3.94, 0.004, 1.44);
-    const matMat = createToonMaterial(0x1f2d38);
+    const matMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1a2630,
+      roughnessMap: epoxyPbr.roughnessMap,
+      bumpMap: epoxyPbr.bumpMap,
+      bumpScale: 0.002,
+      roughness: 0.62,
+      metalness: 0.04,
+      clearcoat: 0.14,
+      envMapIntensity: 1.1
+    });
     const labMat = new THREE.Mesh(matGeo, matMat);
     labMat.position.set(0.05, TABLE_TOP_Y - 0.001, 0.05);
     labMat.receiveShadow = true;
@@ -330,9 +365,19 @@ export class LabSceneManager {
     chalkMini.position.set(-3.15, 1.72, -3.29);
     this.scene.add(chalkMini);
 
-    // Cart track rail on left side of bench
+    // Brushed stainless steel Cart track rail on left side of bench
+    const metalPbr = getBrushedMetalPbrMaps();
     const trackGeo = new THREE.BoxGeometry(1.35, 0.012, 0.28);
-    const trackMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, metalness: 0.65, roughness: 0.35 });
+    const trackMat = new THREE.MeshPhysicalMaterial({
+      color: 0xaabac4,
+      metalness: 0.85,
+      roughness: 0.28,
+      roughnessMap: metalPbr.roughnessMap,
+      bumpMap: metalPbr.bumpMap,
+      bumpScale: 0.0015,
+      clearcoat: 0.22,
+      envMapIntensity: 1.35
+    });
     const track = new THREE.Mesh(trackGeo, trackMat);
     track.position.set(-1.18, 0.006, 0.28);
     track.receiveShadow = true;
@@ -479,6 +524,37 @@ export class LabSceneManager {
     this.hqEnvTex = pmrem.fromScene(roomEnv, 0.04).texture;
     roomEnv.dispose();
     pmrem.dispose();
+  }
+
+  /**
+   * Initializes WebGL2 HDR MSAA Post-Processing pipeline:
+   * RenderPass -> Selective Cinema UnrealBloomPass (threshold 0.92: blooms flames, lava, bulbs, beams) -> OutputPass (ACES Filmic + sRGB)
+   */
+  private initPostProcessing(w: number, h: number): void {
+    try {
+      const pr = Math.min(window.devicePixelRatio, 2);
+      const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), {
+        type: THREE.HalfFloatType,
+        samples: 4
+      });
+      const composer = new EffectComposer(this.renderer, rt);
+      composer.setPixelRatio(pr);
+      composer.setSize(w, h);
+
+      const renderPass = new RenderPass(this.scene, this.camera);
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.42, 0.92);
+      const outputPass = new OutputPass();
+
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+
+      this.composerTarget = rt;
+      this.bloomPass = bloomPass;
+      this.composer = composer;
+    } catch {
+      this.composer = null;
+    }
   }
 
   setFirstPersonHandsEnabled(enabled: boolean): void {
@@ -1320,7 +1396,11 @@ export class LabSceneManager {
       inst.glbCtrl?.update?.(dt, elapsed);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.graphicsQuality === 'high' && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.labelRenderer.render(this.scene, this.camera);
   }
 
@@ -1330,6 +1410,8 @@ export class LabSceneManager {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer?.setSize(w, h);
+    this.bloomPass?.resolution.set(w, h);
     this.labelRenderer.setSize(w, h);
   }
 
@@ -1347,6 +1429,8 @@ export class LabSceneManager {
     this.controls.dispose();
     for (const vis of this.visuals.values()) vis.dispose();
     this.hqEnvTex?.dispose();
+    this.composer?.dispose();
+    this.composerTarget?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.labelRenderer.domElement.remove();

@@ -752,7 +752,8 @@ test('E4: Container tipping spill empties contents, conserves total mass, and lo
 import fs from 'node:fs';
 import { getGlbActionsForAsset } from '../src/render/GlbActionController.ts';
 
-test('E5: All 25 external GLB models exist on disk and expose interactive 3D actions', () => {
+test('E5: All 25 external GLB models + external rigged character GLB exist on disk and expose interactive 3D actions', () => {
+  assert.equal(fs.existsSync('public/models/kid_scientist.glb'), true, 'Missing external rigged character GLB');
   const manifest = JSON.parse(fs.readFileSync('src/data/assetsManifest.json', 'utf8'));
   const glbs = manifest.assets.filter((a: { type: string }) => a.type === 'glb');
   assert.equal(glbs.length, 25);

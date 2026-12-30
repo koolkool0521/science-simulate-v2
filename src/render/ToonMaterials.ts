@@ -373,3 +373,143 @@ export function makeStylizedChalkboardTexture(): THREE.CanvasTexture {
   canvasTexCache.set(key, tex);
   return tex;
 }
+
+/**
+ * High-Detail Procedural PBR Texture Set for the Chemical-Resistant Epoxy Lab Bench Top.
+ * Generates matched Color + Roughness + Bump maps (512x512) with mineral speckles & micro-grain.
+ */
+export function getEpoxyBenchPbrMaps(): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const key = 'pbr_epoxy_bench_v1';
+  const existingMap = canvasTexCache.get(`${key}_col`);
+  const existingRough = canvasTexCache.get(`${key}_rgh`);
+  const existingBump = canvasTexCache.get(`${key}_bmp`);
+  if (existingMap && existingRough && existingBump) {
+    return { map: existingMap, roughnessMap: existingRough, bumpMap: existingBump };
+  }
+
+  const size = 512;
+  const colCv = document.createElement('canvas');
+  const rghCv = document.createElement('canvas');
+  const bmpCv = document.createElement('canvas');
+  colCv.width = rghCv.width = bmpCv.width = size;
+  colCv.height = rghCv.height = bmpCv.height = size;
+
+  const cCtx = colCv.getContext('2d')!;
+  const rCtx = rghCv.getContext('2d')!;
+  const bCtx = bmpCv.getContext('2d')!;
+
+  cCtx.fillStyle = '#243440';
+  cCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#686868';
+  rCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.6 + rand() * 1.8;
+    const bright = rand() > 0.45;
+    cCtx.fillStyle = bright ? 'rgba(130, 165, 190, 0.08)' : 'rgba(12, 20, 28, 0.14)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    const rv = Math.floor(82 + rand() * 55);
+    rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rCtx.fillRect(x, y, r * 2, r * 2);
+
+    const bv = Math.floor(110 + rand() * 38);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, y, r * 1.6, r * 1.6);
+  }
+
+  rCtx.strokeStyle = 'rgba(175, 175, 175, 0.18)';
+  bCtx.strokeStyle = 'rgba(95, 95, 95, 0.22)';
+  for (let i = 0; i < 90; i++) {
+    const x0 = rand() * size;
+    const y0 = rand() * size;
+    const len = 18 + rand() * 65;
+    const ang = rand() * Math.PI * 2;
+    rCtx.lineWidth = 0.8;
+    rCtx.beginPath();
+    rCtx.moveTo(x0, y0);
+    rCtx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+    rCtx.stroke();
+
+    bCtx.lineWidth = 0.8;
+    bCtx.beginPath();
+    bCtx.moveTo(x0, y0);
+    bCtx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+    bCtx.stroke();
+  }
+
+  const setup = (cv: HTMLCanvasElement, srgb: boolean) => {
+    const tex = new THREE.CanvasTexture(cv);
+    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 1.5);
+    return tex;
+  };
+
+  const map = setup(colCv, true);
+  const roughnessMap = setup(rghCv, false);
+  const bumpMap = setup(bmpCv, false);
+  canvasTexCache.set(`${key}_col`, map);
+  canvasTexCache.set(`${key}_rgh`, roughnessMap);
+  canvasTexCache.set(`${key}_bmp`, bumpMap);
+  return { map, roughnessMap, bumpMap };
+}
+
+/**
+ * High-Detail Procedural Brushed Stainless Steel PBR Maps (for rails, stands, faucets).
+ */
+export function getBrushedMetalPbrMaps(): {
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const key = 'pbr_brushed_metal_v1';
+  const r0 = canvasTexCache.get(`${key}_rgh`);
+  const b0 = canvasTexCache.get(`${key}_bmp`);
+  if (r0 && b0) return { roughnessMap: r0, bumpMap: b0 };
+
+  const w = 256;
+  const h = 256;
+  const rCv = document.createElement('canvas');
+  const bCv = document.createElement('canvas');
+  rCv.width = bCv.width = w;
+  rCv.height = bCv.height = h;
+  const rCtx = rCv.getContext('2d')!;
+  const bCtx = bCv.getContext('2d')!;
+  rCtx.fillStyle = '#555555';
+  rCtx.fillRect(0, 0, w, h);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, w, h);
+
+  for (let y = 0; y < h; y += 2) {
+    const v = 64 + ((y * 37) % 44);
+    rCtx.fillStyle = `rgb(${v},${v},${v})`;
+    rCtx.fillRect(0, y, w, 1);
+    const bv = 112 + ((y * 53) % 34);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(0, y, w, 1);
+  }
+
+  const roughnessMap = new THREE.CanvasTexture(rCv);
+  const bumpMap = new THREE.CanvasTexture(bCv);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  canvasTexCache.set(`${key}_rgh`, roughnessMap);
+  canvasTexCache.set(`${key}_bmp`, bumpMap);
+  return { roughnessMap, bumpMap };
+}

@@ -985,7 +985,7 @@ export class HudController {
                       ${glbActions
                         .map((act) => {
                           const isOn = selectedInst.glbCtrl?.isActionActive(act.id) ?? false;
-                          return `<button type="button" class="btn sm ${isOn ? 'active' : 'primary'}" data-manifest-glb-action="${act.id}" style="font-size:12px;padding:5px 10px">
+                          return `<button type="button" class="btn sm ${isOn ? 'mint' : 'primary'}" data-manifest-glb-action="${act.id}" style="font-size:12px;padding:5px 10px;color:#ffffff">
                             ${act.icon} ${act.labelKo}${act.toggle ? (isOn ? ' (ON)' : ' (OFF)') : ''}
                           </button>`;
                         })

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { ApparatusType } from '../core/types.ts';
 
 export type WebStationKind =
@@ -75,6 +77,15 @@ export class KidScientistAdventure {
   private carriedMesh: THREE.Object3D | null = null;
   private walkRing: THREE.Mesh;
 
+  // External Rigged GLB Character (THREE.AnimationMixer + smooth crossfade)
+  private riggedRoot: THREE.Group | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private activeActionName: string | null = null;
+  private emoteTimer = 0;
+  private dracoLoader = new DRACOLoader();
+  private gltfLoader = new GLTFLoader();
+
   private floorY = -0.92;
   private exploreMode = true;
   private carried: CarriedToolState | null = null;
@@ -109,8 +120,136 @@ export class KidScientistAdventure {
     this.root.add(this.walkRing);
 
     this.buildKidAvatar();
+    this.loadExternalRiggedCharacter('/models/kid_scientist.glb');
     this.buildStations();
     this.resetPlayerPosition(true);
+  }
+
+  /**
+   * Loads an external skeletal-rigged .glb character (bundled MIT RobotExpressive.glb
+   * or any drop-in Ready Player Me / Mixamo / VRoid .glb at /public/models/kid_scientist.glb),
+   * normalizes height to 1.38m standing on y=0, enhances Studio PBR reflections, and wires
+   * THREE.AnimationMixer with smooth Idle / Walking / Wave / ThumbsUp crossfading!
+   */
+  private loadExternalRiggedCharacter(url: string): void {
+    this.dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+    this.gltfLoader.setDRACOLoader(this.dracoLoader);
+
+    this.gltfLoader.load(
+      url,
+      (gltf) => {
+        const model = gltf.scene;
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const scale = 1.38 / Math.max(0.1, size.y);
+        model.scale.setScalar(scale);
+
+        model.updateMatrixWorld(true);
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        const center = new THREE.Vector3();
+        scaledBox.getCenter(center);
+        model.position.set(-center.x, -scaledBox.min.y, -center.z);
+
+        model.traverse((ch) => {
+          const mesh = ch as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) {
+              const std = m as THREE.MeshStandardMaterial;
+              if (std && 'envMapIntensity' in std) {
+                std.envMapIntensity = 1.35;
+              }
+            }
+          }
+        });
+
+        const rigWrap = new THREE.Group();
+        rigWrap.name = 'RiggedScientistGLB';
+        rigWrap.add(model);
+
+        // Floating name badge above the rigged character
+        const badge = makeSignSprite('어린이 과학자', '#ff8c19');
+        badge.position.set(0, 1.58, 0);
+        badge.scale.set(0.76, 0.17, 1);
+        rigWrap.add(badge);
+
+        // Re-parent carryAnchor in front of the rigged avatar so carried tools show cleanly
+        this.carryAnchor.position.set(0, 0.78, 0.42);
+        rigWrap.add(this.carryAnchor);
+
+        this.riggedRoot = rigWrap;
+        this.avatarRoot.add(rigWrap);
+        // Hide procedural fallback body once rigged GLB is ready
+        this.bodyPivot.visible = false;
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          this.mixer = new THREE.AnimationMixer(model);
+          for (const clip of gltf.animations) {
+            this.actions.set(clip.name.toLowerCase(), this.mixer.clipAction(clip));
+          }
+          // Play greeting Wave once on spawn, then smoothly settle into Idle!
+          if (this.hasClip('wave')) {
+            this.playEmote('wave', 1.3);
+          } else {
+            this.fadeToState('idle', 0.2);
+          }
+        }
+      },
+      undefined,
+      () => {
+        // Fallback procedural sculpted Pixar character remains visible seamlessly!
+      }
+    );
+  }
+
+  private findAction(keyword: string): { key: string; action: THREE.AnimationAction } | null {
+    const kw = keyword.toLowerCase();
+    for (const [name, act] of this.actions.entries()) {
+      if (name === kw || name.includes(kw)) return { key: name, action: act };
+    }
+    return null;
+  }
+
+  private hasClip(keyword: string): boolean {
+    return this.findAction(keyword) !== null;
+  }
+
+  private fadeToState(keyword: string, duration = 0.22): void {
+    const found = this.findAction(keyword);
+    if (!found) return;
+    if (this.activeActionName === found.key) return;
+
+    const prev = this.activeActionName ? this.actions.get(this.activeActionName) : null;
+    found.action.enabled = true;
+    found.action.setLoop(THREE.LoopRepeat, Infinity);
+    found.action.setEffectiveTimeScale(keyword === 'walk' ? 1.25 : 1.0);
+    found.action.setEffectiveWeight(1);
+    found.action.reset();
+    found.action.play();
+    if (prev && prev !== found.action) {
+      prev.crossFadeTo(found.action, duration, false);
+    }
+    this.activeActionName = found.key;
+  }
+
+  playEmote(keyword: string, durationS = 1.2): void {
+    const found = this.findAction(keyword);
+    if (!found) return;
+    const prev = this.activeActionName ? this.actions.get(this.activeActionName) : null;
+    found.action.enabled = true;
+    found.action.setLoop(THREE.LoopOnce, 1);
+    found.action.clampWhenFinished = true;
+    found.action.reset();
+    found.action.play();
+    if (prev && prev !== found.action) {
+      prev.crossFadeTo(found.action, 0.16, false);
+    }
+    this.activeActionName = found.key;
+    this.emoteTimer = durationS;
   }
 
   private buildKidAvatar(): void {
@@ -611,6 +750,8 @@ export class KidScientistAdventure {
 
   triggerInteract(): void {
     if (!this.exploreMode || !this.nearbyStation) return;
+    if (this.hasClip('thumbsup')) this.playEmote('thumbsup', 0.9);
+    else if (this.hasClip('wave')) this.playEmote('wave', 0.9);
     this.onInteract(this.nearbyStation);
   }
 
@@ -673,7 +814,18 @@ export class KidScientistAdventure {
       }
     }
 
+    if (this.mixer) {
+      this.mixer.update(dt);
+    }
+    if (this.emoteTimer > 0) {
+      this.emoteTimer = Math.max(0, this.emoteTimer - dt);
+    }
+
     if (move.lengthSq() > 0.001) {
+      if (this.mixer) {
+        this.emoteTimer = 0;
+        this.fadeToState('walk', 0.18);
+      }
       const speed = 2.85;
       let nx = Math.max(-4.05, Math.min(4.05, this.avatarRoot.position.x + move.x * speed * dt));
       let nz = Math.max(-2.75, Math.min(2.85, this.avatarRoot.position.z + move.z * speed * dt));
@@ -711,6 +863,9 @@ export class KidScientistAdventure {
         this.rightArm.rotation.x = swing * 0.7;
       }
     } else {
+      if (this.mixer && this.emoteTimer <= 0) {
+        this.fadeToState('idle', 0.25);
+      }
       this.bodyPivot.position.y = Math.sin(elapsed * 2.4) * 0.014;
       this.leftLeg.rotation.x = 0;
       this.rightLeg.rotation.x = 0;
@@ -766,6 +921,8 @@ export class KidScientistAdventure {
   }
 
   dispose(): void {
+    this.mixer?.stopAllAction();
+    this.dracoLoader.dispose();
     this.scene.remove(this.root);
   }
 }
