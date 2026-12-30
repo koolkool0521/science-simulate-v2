@@ -542,7 +542,8 @@ export class LabSceneManager {
       composer.setSize(w, h);
 
       const renderPass = new RenderPass(this.scene, this.camera);
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.42, 0.92);
+      // Strictly HDR-selective threshold (1.65): ONLY emissive flames/lava/bulbs/sparks bloom; classroom walls & dark bench stay razor-sharp!
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.32, 1.65);
       const outputPass = new OutputPass();
 
       composer.addPass(renderPass);
@@ -828,11 +829,11 @@ export class LabSceneManager {
       this.scene.background = new THREE.Color(0xeaf5fb);
       this.scene.fog = new THREE.Fog(0xeaf5fb, 10.5, 24);
       this.scene.environment = this.hqEnvTex;
-      this.renderer.toneMappingExposure = 1.15;
+      this.renderer.toneMappingExposure = 0.98;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       this.renderer.shadowMap.enabled = true;
       this.dirLight.castShadow = true;
-      this.dirLight.intensity = 1.5;
+      this.dirLight.intensity = 1.25;
       this.warmSunLight.visible = true;
       if (this.dustMotes) this.dustMotes.visible = true;
     } else if (quality === 'standard') {
