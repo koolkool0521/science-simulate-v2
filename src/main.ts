@@ -8,7 +8,6 @@ import {
 import { type AstroCommand, AstronomyEngine, type AstronomyState, type SunlightHandoffPayload } from './core/astronomy.ts';
 import { TASKS_BY_ID } from './core/catalog.ts';
 import { type ActiveSessionContext, ClassroomStore, type StudentSessionRecord } from './core/classroom.ts';
-import { createMistakeRecord } from './core/diagnostics.ts';
 import { type EarthCommand, EarthEngine, type EarthState, type WeatherHandoffToRoomD } from './core/earth.ts';
 import { ScienceLabEngine } from './core/engine.ts';
 import { FirebaseClassroomAdapter } from './core/firebaseSync.ts';
@@ -527,14 +526,7 @@ const hud = new HudController(appRoot, {
     onTriggerManifestGlbAction: (actionId) => {
       const msg = sceneA?.triggerSelectedManifestGlbAction(actionId);
       if (msg) {
-        const st = engineA.getState();
-        st.statusLog.unshift({
-          id: `glb-${Date.now()}`,
-          tick: st.tick,
-          severity: 'info',
-          code: 'GLB_ACTION',
-          message: msg
-        });
+        engineA.recordExternalEvent({ code: 'GLB_ACTION', messageKo: msg, severity: 'info' });
         refreshAll(false);
       }
     },
@@ -552,13 +544,10 @@ const hud = new HudController(appRoot, {
     onSmartManifestInteract: (action) => {
       const msg = sceneA?.runSelectedManifestSmartInteraction(action);
       if (msg) {
-        const st = engineA.getState();
-        st.statusLog.unshift({
-          id: `smart-${Date.now()}`,
-          tick: st.tick,
-          severity: msg.includes('⚠️') ? 'warning' : 'info',
+        engineA.recordExternalEvent({
           code: 'SMART_INTERACT',
-          message: msg
+          messageKo: msg,
+          severity: msg.includes('⚠️') ? 'warning' : 'info'
         });
         refreshAll(false);
       }
@@ -703,29 +692,22 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
   },
   onBenchPhysicsChanged: (_tipped, _puddles, alertKo) => {
     if (alertKo) {
-      const st = engineA.getState();
-      st.statusLog.unshift({
-        id: `phys-${Date.now()}`,
-        tick: st.tick,
-        severity: alertKo.includes('위험') ? 'blocked' : 'warning',
+      engineA.recordExternalEvent({
         code: 'BENCH_PHYSICS',
-        message: alertKo
+        messageKo: alertKo,
+        severity: alertKo.includes('위험') ? 'blocked' : 'warning'
       });
     }
     refreshAll(false);
   },
   onFireHazard: (code, messageKo) => {
-    const st = engineA.getState();
-    const rec = createMistakeRecord(code, 'A', st.activeTaskId, st.tick, undefined, messageKo);
-    st.mistakes.unshift(rec);
-    st.statusLog.unshift({
-      id: `fire-${Date.now()}`,
-      tick: st.tick,
-      severity: 'blocked',
+    engineA.recordExternalEvent({
       code,
-      message: messageKo
+      messageKo,
+      severity: 'blocked',
+      hazardCode: code
     });
-    refreshAll(false);
+    refreshAll();
   }
 });
 

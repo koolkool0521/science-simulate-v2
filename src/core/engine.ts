@@ -401,6 +401,30 @@ export class ScienceLabEngine {
     return cloneState(this.state);
   }
 
+  /**
+   * Records a real-time 3D physics / thermal / GLB interaction notice or safety hazard
+   * directly into the authoritative engine state so the student banner and teacher dashboard stay in sync!
+   */
+  recordExternalEvent(params: {
+    code: string;
+    messageKo: string;
+    severity: 'info' | 'warning' | 'blocked';
+    hazardCode?: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE';
+  }): void {
+    if (params.hazardCode) {
+      const rec = createMistakeRecord(
+        params.hazardCode,
+        'A',
+        this.state.activeTaskId,
+        this.state.tick,
+        undefined,
+        params.messageKo
+      );
+      this.state.mistakes.unshift(rec);
+    }
+    this.pushNotice(this.state, params.severity, params.code, params.messageKo);
+  }
+
   loadState(saved: RoomState): void {
     this.state = cloneState(saved);
   }
