@@ -425,6 +425,29 @@ export class ScienceLabEngine {
     this.pushNotice(this.state, params.severity, params.code, params.messageKo);
   }
 
+  /**
+   * Applies continuous frame-level thermodynamic heating/cooling & gradual evaporation
+   * onto an Engine LabObject (strictly conserving evaporated water in environment.evaporatedH2O_g).
+   */
+  applyLiveThermalDelta(id: string, nextTempC: number, evaporated_g: number): void {
+    const obj = this.state.objects.find((o) => o.id === id);
+    if (!obj) return;
+    obj.temp_K = Math.max(268.15, Math.min(793.15, nextTempC + 273.15));
+    if (evaporated_g > 0.0001 && obj.contents.length > 0) {
+      let rem = evaporated_g;
+      for (const c of obj.contents) {
+        if (rem <= 0) break;
+        if (c.phase === 'liquid' || c.phase === 'aqueous') {
+          const take = Math.min(c.mass_g, rem);
+          c.mass_g = Math.max(0, c.mass_g - take);
+          rem -= take;
+          this.state.environment.evaporatedWater_g += take;
+        }
+      }
+      obj.contents = obj.contents.filter((c) => c.mass_g > 1e-4);
+    }
+  }
+
   loadState(saved: RoomState): void {
     this.state = cloneState(saved);
   }

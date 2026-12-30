@@ -495,6 +495,19 @@ const hud = new HudController(appRoot, {
     onSelectOrgan: (organId) => {
       sceneD?.selectAnatomyOrgan(organId);
       refreshAll(false);
+    },
+    getBotanyInfo: () => sceneD?.getBotanyInfo() ?? null,
+    onSetBotanySpecies: (species) => {
+      sceneD?.setBotanySpecies(species);
+      refreshAll(false);
+    },
+    onWaterBotany: () => {
+      sceneD?.triggerBotanyWatering();
+      refreshAll(false);
+    },
+    onToggleBotanyPhoto: () => {
+      sceneD?.toggleBotanyPhotosynthesis();
+      refreshAll(false);
     }
   },
   manifestActions: {
@@ -708,6 +721,9 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
       hazardCode: code
     });
     refreshAll();
+  },
+  onEngineThermalSync: (id, nextTempC, evaporated_g) => {
+    engineA.applyLiveThermalDelta(id, nextTempC, evaporated_g);
   }
 });
 

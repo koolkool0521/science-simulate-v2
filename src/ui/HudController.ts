@@ -20,6 +20,7 @@ import type { ActiveSessionContext, StudentSessionRecord } from '../core/classro
 import type { MistakeRecord } from '../core/diagnostics.ts';
 import { computeErosionMetrics, type EarthCommand, type EarthState } from '../core/earth.ts';
 import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState } from '../core/life.ts';
+import { getMaterialProfileForAsset } from '../core/materialPhysics.ts';
 import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
@@ -65,7 +66,9 @@ export interface ManifestUiActions {
   onRotateManifest90?: () => void;
   onTipManifestOver?: () => void;
   onFocusManifest?: () => void;
-  onSmartManifestInteract?: (action: 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel') => void;
+  onSmartManifestInteract?: (
+    action: 'mount_tripod' | 'mount_hotplate' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel'
+  ) => void;
 }
 
 export interface HudCallbacks {
@@ -1256,6 +1259,7 @@ export class HudController {
   private buildManifestInspectorHtml(inst: SpawnedManifestInstance): string {
     const ma = this.callbacks.manifestActions;
     const ts = ma?.getThermalState?.(inst.instanceId);
+    const profile = ts?.profile ?? getMaterialProfileForAsset(inst.assetId);
     const flammable = ma?.isFlammable?.(inst.assetId) ?? false;
     const glbActions = inst.glbCtrl?.getActions() ?? [];
     const hasLiquid = Boolean(inst.proceduralCtrl?.setLiquid);
@@ -1265,10 +1269,14 @@ export class HudController {
     const tempVal = ts ? ts.tempC : 25;
     const statusChip = ts?.isBurning
       ? '<span style="background:#ffe3e3;color:#c92a2a;padding:2px 8px;border-radius:99px;font-weight:800">🔥 불이 붙어 타는 중!</span>'
+      : ts?.isMelting
+      ? '<span style="background:#fff3bf;color:#d9480f;padding:2px 8px;border-radius:99px;font-weight:800">🫠 열변형·녹는 중!</span>'
       : ts?.isBoiling
-      ? '<span style="background:#fff3bf;color:#d9480f;padding:2px 8px;border-radius:99px;font-weight:800">🫧 끓는 중! (100℃)</span>'
+      ? '<span style="background:#fff3bf;color:#d9480f;padding:2px 8px;border-radius:99px;font-weight:800">🫧 끓는 중 · 증발!</span>'
+      : ts?.isEvaporating
+      ? '<span style="background:#e7f5ff;color:#0b7285;padding:2px 8px;border-radius:99px;font-weight:800">☁️ 증발 중</span>'
       : ts?.isHeated
-      ? '<span style="background:#fff4e6;color:#e8590c;padding:2px 8px;border-radius:99px;font-weight:800">🔥 가열 중</span>'
+      ? '<span style="background:#fff4e6;color:#e8590c;padding:2px 8px;border-radius:99px;font-weight:800">🔥 서서히 가열 중</span>'
       : flammable
       ? '<span style="background:#fff9db;color:#b05a00;padding:2px 8px;border-radius:99px;font-weight:700">⚠️ 가연성 (불 주의)</span>'
       : '<span style="background:#e7f5ff;color:#1864ab;padding:2px 8px;border-radius:99px;font-weight:700">✅ 안정 상태</span>';
@@ -1280,10 +1288,20 @@ export class HudController {
       smartBtns.push('<button type="button" class="btn sm primary" data-smart-act="ignite_lamp">⚡ 알코올램프에 불 붙이기</button>');
     } else if (inst.assetId !== 'tripod_gauze') {
       smartBtns.push('<button type="button" class="btn sm primary" data-smart-act="mount_tripod">⬆️ 삼발이 위에 올리기</button>');
+      smartBtns.push('<button type="button" class="btn sm active" data-smart-act="mount_hotplate">🔥 전기 가열판 위에 올리기</button>');
     }
     if (hasLiquid) {
       smartBtns.push('<button type="button" class="btn sm mint" data-smart-act="filter_funnel">⏳ 깔때기에 부어 거르기</button>');
     }
+
+    const ignText = profile.ignitionPoint_C
+      ? `${profile.ignitionPoint_C}℃${profile.flashPoint_C ? ` (인화 ${profile.flashPoint_C}℃)` : ''}`
+      : '불연성';
+    const meltOrBoilText = profile.boilingPoint_C
+      ? `끓는점 ${profile.boilingPoint_C}℃`
+      : profile.meltingPoint_C && profile.meltingPoint_C < 400
+      ? `연화·녹는점 ${profile.meltingPoint_C}℃`
+      : `비열 ${profile.specificHeat_J_gK} J/g·K`;
 
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -1295,7 +1313,11 @@ export class HudController {
           <span>🌡️ 현재 온도: <b>${tempVal.toFixed(1)} ℃</b></span>
           ${statusChip}
         </div>
-        <small>💡 드래그해 다른 도구와 부딪히거나 삼발이·깔때기·램프 근처에 놓아 상호작용해 보세요!</small>
+        <div style="font-size:12px;color:#334155">
+          🧱 재질: <b>${profile.nameKo}</b><br/>
+          🔥 발화점: <b>${ignText}</b> · 💧 ${meltOrBoilText}
+        </div>
+        <small>💡 가열판이나 삼발이 위에 올리면 비열에 따라 온도가 서서히 변하고 끓음·증발·연소·변형이 일어납니다!</small>
       </div>
 
       ${
@@ -1405,7 +1427,12 @@ export class HudController {
 
     el.querySelectorAll('[data-smart-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const act = btn.getAttribute('data-smart-act') as 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel';
+        const act = btn.getAttribute('data-smart-act') as
+          | 'mount_tripod'
+          | 'mount_hotplate'
+          | 'lamp_under_tripod'
+          | 'ignite_lamp'
+          | 'filter_funnel';
         if (act) ma.onSmartManifestInteract?.(act);
       });
     });

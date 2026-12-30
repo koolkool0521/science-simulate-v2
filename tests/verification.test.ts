@@ -750,6 +750,7 @@ test('E4: Container tipping spill empties contents, conserves total mass, and lo
 });
 
 import fs from 'node:fs';
+import { getMaterialProfileForAsset, stepMaterialThermodynamics } from '../src/core/materialPhysics.ts';
 import { getGlbActionsForAsset } from '../src/render/GlbActionController.ts';
 
 test('E5: All 25 external GLB models + external rigged character GLB exist on disk and expose interactive 3D actions', () => {
@@ -761,6 +762,88 @@ test('E5: All 25 external GLB models + external rigged character GLB exist on di
     assert.equal(fs.existsSync(`public${g.filePath}`), true, `Missing GLB file: public${g.filePath}`);
     const acts = getGlbActionsForAsset(g.id);
     assert.ok(acts.length > 0, `Missing interactive 3D action for GLB: ${g.id}`);
+  }
+});
+
+test('E6: Material thermodynamics (gradual heating, evaporation, melting, ignition) & 11 CC0 cartoon plant GLBs', () => {
+  // 1. Gradual water heating & boiling evaporation
+  const glassProf = getMaterialProfileForAsset('beaker_250');
+  assert.equal(glassProf.ignitionPoint_C, null);
+  let tC = 25;
+  let water_g = 80;
+  let totalEvap = 0;
+  let sawBoilingClamp = false;
+  for (let i = 0; i < 400; i++) {
+    const out = stepMaterialThermodynamics({
+      tempC: tC,
+      heatPower_W: 400,
+      directFlameContact: true,
+      profile: glassProf,
+      liquidMass_g: water_g,
+      dt_s: 0.05
+    });
+    tC = out.nextTempC;
+    water_g = Math.max(0, water_g - out.evaporated_g);
+    totalEvap += out.evaporated_g;
+    if (water_g > 10 && out.isBoiling) {
+      assert.ok(tC <= 100.5, `Boiling water must stay clamped near 100C while liquid remains, got ${tC}`);
+      sawBoilingClamp = true;
+    }
+  }
+  assert.equal(sawBoilingClamp, true, 'Water must reach 100C boiling plateau');
+  assert.ok(totalEvap >= 79.5, 'Continuous heating must eventually evaporate water dry');
+  assert.ok(tC > 105, 'Empty dry glass beaker must overheat past 100C once water fully evaporates');
+
+  // 2. Cooling back toward ambient 25C
+  const cooled = stepMaterialThermodynamics({
+    tempC: 90,
+    heatPower_W: 0,
+    directFlameContact: false,
+    profile: glassProf,
+    liquidMass_g: 50,
+    dt_s: 0.1
+  });
+  assert.ok(cooled.nextTempC < 90, 'Object without heat source must cool down');
+
+  // 3. Plastic softening (155C) & flammable paper ignition (233C)
+  const plasticProf = getMaterialProfileForAsset('safety_goggles');
+  const meltStep = stepMaterialThermodynamics({
+    tempC: 160,
+    heatPower_W: 300,
+    directFlameContact: false,
+    profile: plasticProf,
+    liquidMass_g: 0,
+    dt_s: 0.05
+  });
+  assert.equal(meltStep.isMelting, true);
+
+  const paperProf = getMaterialProfileForAsset('funnel_filter');
+  const ignStep = stepMaterialThermodynamics({
+    tempC: 235,
+    heatPower_W: 300,
+    directFlameContact: false,
+    profile: paperProf,
+    liquidMass_g: 0,
+    dt_s: 0.05
+  });
+  assert.equal(ignStep.shouldIgnite, true);
+
+  // 4. All 11 CC0 cartoon plant GLBs exist
+  const plantFiles = [
+    'flower_stage1.glb',
+    'flower_stage2.glb',
+    'flower_stage3.glb',
+    'flower_stage4.glb',
+    'tomato_stage1.glb',
+    'tomato_stage2.glb',
+    'tomato_stage3.glb',
+    'tomato_stage4.glb',
+    'carrot_root.glb',
+    'corn_stalk.glb',
+    'potted_plant.glb'
+  ];
+  for (const pf of plantFiles) {
+    assert.equal(fs.existsSync(`public/models/plants/${pf}`), true, `Missing cartoon plant GLB: ${pf}`);
   }
 });
 

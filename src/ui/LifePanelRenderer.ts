@@ -12,6 +12,7 @@ import {
   MICRO_SPECIMENS,
   ORGANISM_SPECIMENS
 } from '../core/life.ts';
+import type { BotanySpeciesId, BotanyUiInfo } from '../render/LifeSceneManager.ts';
 import {
   type AnatomyLayerKey,
   type AnatomyTelemetry,
@@ -28,6 +29,10 @@ export interface LivingAnatomyUiActions {
   onDigestiveTrace: () => void;
   onNerveReflex: () => void;
   onSelectOrgan: (organId: string) => void;
+  getBotanyInfo?: () => BotanyUiInfo | null;
+  onSetBotanySpecies?: (species: BotanySpeciesId) => void;
+  onWaterBotany?: () => void;
+  onToggleBotanyPhoto?: () => void;
 }
 
 export function renderLifeLeftPanel(
@@ -46,7 +51,30 @@ export function renderLifeLeftPanel(
 
   let bodyHtml = '';
   if (state.viewMode === 'plant_growth') {
+    const bInfo = anatomy?.getBotanyInfo?.();
+    const curSp = bInfo?.species ?? 'flower';
     bodyHtml = `
+      <div class="card" style="background:linear-gradient(135deg,#f0fdf4,#ecfeff);border-color:#86efac">
+        <h3>🪴 카툰 3D 식물 종 선택 & 상호작용 (.glb)</h3>
+        <div class="inspector-row" style="flex-wrap:wrap">
+          <button class="btn sm ${curSp === 'flower' ? 'active' : ''}" data-botany-sp="flower">🌸 꽃 식물</button>
+          <button class="btn sm ${curSp === 'tomato' ? 'active' : ''}" data-botany-sp="tomato">🍅 방울토마토</button>
+          <button class="btn sm ${curSp === 'carrot' ? 'active' : ''}" data-botany-sp="carrot">🥕 당근(뿌리)</button>
+          <button class="btn sm ${curSp === 'corn' ? 'active' : ''}" data-botany-sp="corn">🌽 옥수수(줄기)</button>
+        </div>
+        <div class="inspector-row" style="flex-wrap:wrap;margin-top:6px">
+          <button class="btn sm primary" id="btn-botany-water">💧 실험 화분 물주기</button>
+          <button class="btn sm ${bInfo?.photosynthesisActive ? 'mint' : ''}" id="btn-botany-photo">☀️ 광합성·산소 시연 ${bInfo?.photosynthesisActive ? '(ON)' : '(OFF)'}</button>
+        </div>
+        ${
+          bInfo
+            ? `<div style="margin-top:6px;padding:7px 9px;border-radius:10px;background:#ffffff;border:1.5px solid #bbf7d0;font-size:12px">
+                <b style="color:#166534">${bInfo.selectedPartKo}</b>
+                <div style="color:#334155;margin-top:2px;line-height:1.4">${bInfo.selectedPartDescKo}</div>
+              </div>`
+            : ''
+        }
+      </div>
       <div class="card">
         <h3>화분 대조 실험 (3-1-09 · 기준 화분: 물·빛 있음)</h3>
         <div class="inspector-row">
@@ -243,6 +271,21 @@ export function renderLifeLeftPanel(
   container.querySelector('#d-starch')?.addEventListener('click', () =>
     onLifeCommand({ action: 'set_plant_organs', leafStarchRevealed: !state.leafStarchRevealed })
   );
+
+  // Cartoon 3D Botany interactive bindings
+  container.querySelectorAll('[data-botany-sp]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const sp = b.getAttribute('data-botany-sp') as BotanySpeciesId;
+      if (sp) anatomy?.onSetBotanySpecies?.(sp);
+    });
+  });
+  container.querySelector('#btn-botany-water')?.addEventListener('click', () => {
+    anatomy?.onWaterBotany?.();
+    if (state.expWater === 0) onLifeCommand({ action: 'set_plant', water: 1 });
+  });
+  container.querySelector('#btn-botany-photo')?.addEventListener('click', () => {
+    anatomy?.onToggleBotanyPhoto?.();
+  });
 
   container.querySelector('#d-rot')?.addEventListener('input', (e) =>
     onLifeCommand({ action: 'rotate_specimen', deg: Number((e.target as HTMLInputElement).value) })

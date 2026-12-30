@@ -47,6 +47,7 @@ export interface SceneInteractionCallbacks {
   onContainerSpilled?: (id: string, labelKo: string, volume_mL: number) => void;
   onBenchPhysicsChanged?: (tippedCount: number, puddleCount: number, alertKo?: string) => void;
   onFireHazard?: (code: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE', messageKo: string) => void;
+  onEngineThermalSync?: (id: string, nextTempC: number, evaporated_g: number) => void;
 }
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.72, 2.38);
@@ -165,7 +166,10 @@ export class LabSceneManager {
           );
         }
       },
-      onStateChanged: () => this.callbacks.onManifestStateChanged?.()
+      onStateChanged: () => this.callbacks.onManifestStateChanged?.(),
+      onEngineThermalSync: (id, nextTempC, evaporated_g) => {
+        this.callbacks.onEngineThermalSync?.(id, nextTempC, evaporated_g);
+      }
     });
 
     this.benchPhysics = new BenchPhysicsSystem(this.scene, {
@@ -724,16 +728,35 @@ export class LabSceneManager {
   /**
    * 1-Click smart cross-tool interaction actions from the Right Inspector!
    */
-  runSelectedManifestSmartInteraction(action: 'mount_tripod' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel'): string {
+  runSelectedManifestSmartInteraction(
+    action: 'mount_tripod' | 'mount_hotplate' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel'
+  ): string {
     if (!this.selectedManifestId) return '';
     const inst = this.manifestInstances.get(this.selectedManifestId);
     if (!inst) return '';
+
+    const engineTargets =
+      this.latestState?.objects
+        .map((o) => {
+          const v = this.visuals.get(o.id);
+          return v ? { id: o.id, obj: o, group: v.group } : null;
+        })
+        .filter((x): x is { id: string; obj: LabObject; group: THREE.Group } => x !== null) ?? [];
+
+    if (action === 'mount_hotplate') {
+      const hp = engineTargets.find((e) => e.obj.type === 'hotplate');
+      if (!hp) return '⚠️ 실험대에 [가열판]이 없습니다. 도구함에서 가열판을 꺼내 주세요!';
+      inst.group.position.set(hp.group.position.x, TABLE_TOP_Y + 0.088, hp.group.position.z);
+      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances, engineTargets);
+      this.syncAllPhysicsBodies();
+      return `🔥 ${inst.entry.name}을(를) 전기 가열판 위에 올렸습니다!`;
+    }
 
     if (action === 'mount_tripod') {
       const tripod = [...this.manifestInstances.values()].find((m) => m.assetId === 'tripod_gauze');
       if (!tripod) return '⚠️ 먼저 도감에서 [삼발이 · 쇠그물]을 꺼내 주세요!';
       inst.group.position.set(tripod.group.position.x, TABLE_TOP_Y + tripod.entry.targetHeightM * 0.99, tripod.group.position.z);
-      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances, engineTargets);
       this.syncAllPhysicsBodies();
       return `⬆️ ${inst.entry.name}을(를) 삼발이 쇠그물 위에 올렸습니다!`;
     }
@@ -742,7 +765,7 @@ export class LabSceneManager {
       const tripod = [...this.manifestInstances.values()].find((m) => m.assetId === 'tripod_gauze');
       if (!tripod) return '⚠️ 먼저 도감에서 [삼발이 · 쇠그물]을 꺼내 주세요!';
       inst.group.position.set(tripod.group.position.x, TABLE_TOP_Y, tripod.group.position.z);
-      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+      this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances, engineTargets);
       this.syncAllPhysicsBodies();
       return '🔥 알코올램프를 삼발이 아래 중앙에 놓았습니다!';
     }
@@ -1373,7 +1396,14 @@ export class LabSceneManager {
           this.benchPhysics.endDrag(draggedId);
           const inst = this.manifestInstances.get(draggedId);
           if (inst) {
-            this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances);
+            const engTargets =
+              this.latestState?.objects
+                .map((o) => {
+                  const v = this.visuals.get(o.id);
+                  return v ? { id: o.id, obj: o, group: v.group } : null;
+                })
+                .filter((x): x is { id: string; obj: LabObject; group: THREE.Group } => x !== null) ?? [];
+            this.toolInteractions.trySnapManifestDrop(inst, this.manifestInstances, engTargets);
             this.syncAllPhysicsBodies();
           }
         }
@@ -1529,8 +1559,16 @@ export class LabSceneManager {
       }
     }
 
+    const engTargets =
+      this.latestState?.objects
+        .map((o) => {
+          const v = this.visuals.get(o.id);
+          return v ? { id: o.id, obj: o, group: v.group } : null;
+        })
+        .filter((x): x is { id: string; obj: LabObject; group: THREE.Group } => x !== null) ?? [];
+
     this.benchPhysics.step(dt);
-    this.toolInteractions.update(dt, elapsed, this.manifestInstances);
+    this.toolInteractions.update(dt, elapsed, this.manifestInstances, this.manifestLiquidState, engTargets);
 
     for (const inst of this.manifestInstances.values()) {
       inst.proceduralCtrl?.update?.(dt, elapsed);

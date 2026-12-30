@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { GraphicsQuality } from '../core/types.ts';
 import {
   evaluateElbowAnatomy,
@@ -10,12 +11,23 @@ import {
   type LifeState,
   MICRO_SPECIMENS
 } from '../core/life.ts';
+import { LabParticleSystem } from './LabParticleSystem.ts';
 import {
   type AnatomyLayerKey,
   type AnatomyTelemetry,
   LivingHumanAnatomy,
   type MuscleCommand
 } from './LivingHumanAnatomy.ts';
+
+export type BotanySpeciesId = 'flower' | 'tomato' | 'carrot' | 'corn';
+
+export interface BotanyUiInfo {
+  species: BotanySpeciesId;
+  selectedPartKo: string;
+  selectedPartDescKo: string;
+  photosynthesisActive: boolean;
+  wateringActive: boolean;
+}
 
 function drawMicroEyepieceTexture(state: LifeState): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -104,15 +116,21 @@ export class LifeSceneManager {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private labelRenderer: CSS2DRenderer;
   private controls: OrbitControls;
   private resizeObserver: ResizeObserver;
+  private gltfLoader = new GLTFLoader();
+  private plantModelCache = new Map<string, THREE.Group>();
 
   private plantGroup = new THREE.Group();
   private ecoGroup = new THREE.Group();
   private microGroup = new THREE.Group();
   private anatomyGroup = new THREE.Group();
 
-  // Plant parts
+  // Interactive Cartoon GLB Plant Station (Room D Botany)
+  private expPlantMount = new THREE.Group();
+  private ctrlPlantMount = new THREE.Group();
+  private expSoilMesh!: THREE.Mesh;
   private expStem!: THREE.Mesh;
   private expLeaf!: THREE.Mesh;
   private ctrlStem!: THREE.Mesh;
@@ -120,6 +138,21 @@ export class LifeSceneManager {
   private growLampBulb!: THREE.Mesh;
   private starchLeafExposed!: THREE.Mesh;
   private stemCutDisk!: THREE.Mesh;
+  private activeBotanySpecies: BotanySpeciesId = 'flower';
+  private lastExpGlbKey = '';
+  private lastCtrlGlbKey = '';
+  private botanyWaterParticles: LabParticleSystem | null = null;
+  private botanyPhotoParticles: LabParticleSystem | null = null;
+  private wateringTimer = 0;
+  private photosynthesisOn = false;
+  private plantPartLabelObj: CSS2DObject | null = null;
+  private botanyInfo: BotanyUiInfo = {
+    species: 'flower',
+    selectedPartKo: '🌱 카툰 3D 식물 표본을 클릭해 보세요!',
+    selectedPartDescKo: '실험 화분, 기준 화분, 당근 뿌리, 옥수수 줄기, 관엽 화분을 클릭하면 부위별 기능 설명이 3D로 나타납니다.',
+    photosynthesisActive: false,
+    wateringActive: false
+  };
 
   // Eco turntable
   private ecoTurnGroup = new THREE.Group();
@@ -159,6 +192,14 @@ export class LifeSceneManager {
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
+    this.labelRenderer = new CSS2DRenderer();
+    this.labelRenderer.setSize(w, h);
+    this.labelRenderer.domElement.style.position = 'absolute';
+    this.labelRenderer.domElement.style.inset = '0';
+    this.labelRenderer.domElement.style.pointerEvents = 'none';
+    this.labelRenderer.domElement.style.zIndex = '4';
+    container.appendChild(this.labelRenderer.domElement);
+
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI * 0.48;
@@ -191,13 +232,34 @@ export class LifeSceneManager {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Click any 3D organ in Anatomy mode to inspect its Korean curriculum card!
+    // Click any 3D organ in Anatomy mode OR any Cartoon Plant Specimen in Plant Growth mode!
     this.renderer.domElement.addEventListener('pointerdown', (e) => {
-      if (!this.anatomyGroup.visible || !this.livingAnatomy) return;
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.pointer, this.camera);
+
+      if (this.plantGroup.visible) {
+        const pHits = this.raycaster.intersectObject(this.plantGroup, true);
+        for (const h of pHits) {
+          let cur: THREE.Object3D | null = h.object;
+          while (cur && cur !== this.plantGroup) {
+            if (cur.userData?.botanyTitle) {
+              this.showBotanyCallout(
+                cur.userData.botanyTitle as string,
+                cur.userData.botanyDesc as string,
+                h.point
+              );
+              this.onOrganClicked?.('botany');
+              return;
+            }
+            cur = cur.parent;
+          }
+        }
+        return;
+      }
+
+      if (!this.anatomyGroup.visible || !this.livingAnatomy) return;
       const hits = this.raycaster.intersectObject(this.livingAnatomy.root, true);
       for (const h of hits) {
         let cur: THREE.Object3D | null = h.object;
@@ -220,71 +282,147 @@ export class LifeSceneManager {
       if (this.anatomyGroup.visible && this.livingAnatomy) {
         this.livingAnatomy.update(dt, elapsed);
       }
+      if (this.plantGroup.visible) {
+        this.updateBotanyAnimations(dt, elapsed);
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      this.labelRenderer.render(this.scene, this.camera);
     });
   }
 
   private buildPlantStation(): void {
-    const potMat = new THREE.MeshStandardMaterial({ color: 0xc9744d, roughness: 0.78 });
-    const soilMat = new THREE.MeshStandardMaterial({ color: 0x4e3b2d, roughness: 0.95 });
+    const potMat = new THREE.MeshPhysicalMaterial({ color: 0xc9744d, roughness: 0.68, clearcoat: 0.08 });
+    const soilMat = new THREE.MeshStandardMaterial({ color: 0x4e3b2d, roughness: 0.92 });
 
-    const makePot = (x: number): { stem: THREE.Mesh; leaf: THREE.Mesh } => {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.13, 0.22, 24), potMat);
-      pot.position.set(x, 0.11, 0);
+    const makePot = (
+      x: number,
+      title: string,
+      desc: string,
+      mount: THREE.Group
+    ): { stem: THREE.Mesh; leaf: THREE.Mesh; soil: THREE.Mesh } => {
+      const potGroup = new THREE.Group();
+      potGroup.position.set(x, 0, 0);
+      potGroup.userData.botanyTitle = title;
+      potGroup.userData.botanyDesc = desc;
+
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.145, 0.22, 26), potMat);
+      pot.position.set(0, 0.11, 0);
       pot.castShadow = true;
-      this.plantGroup.add(pot);
+      pot.receiveShadow = true;
+      potGroup.add(pot);
 
-      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.02, 20), soilMat);
-      soil.position.set(x, 0.215, 0);
-      this.plantGroup.add(soil);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.018, 12, 26), potMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(0, 0.215, 0);
+      potGroup.add(rim);
 
+      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.185, 0.025, 22), soilMat.clone());
+      soil.position.set(0, 0.21, 0);
+      potGroup.add(soil);
+
+      // Stylized cartoon GLB mount resting right in the soil!
+      mount.position.set(0, 0.215, 0);
+      potGroup.add(mount);
+
+      // Lightweight fallback sprouts (hidden automatically as soon as CC0 Quaternius/Kenney cartoon .glb loads!)
       const stem = new THREE.Mesh(
         new THREE.CylinderGeometry(0.014, 0.018, 1, 12),
         new THREE.MeshStandardMaterial({ color: 0x66bb6a, roughness: 0.65 })
       );
-      stem.position.set(x, 0.32, 0);
-      this.plantGroup.add(stem);
+      stem.position.set(0, 0.32, 0);
+      stem.visible = false;
+      potGroup.add(stem);
 
       const leaf = new THREE.Mesh(
         new THREE.SphereGeometry(0.1, 14, 10),
         new THREE.MeshStandardMaterial({ color: 0x43a047, roughness: 0.6 })
       );
       leaf.scale.set(1.4, 0.35, 0.85);
-      leaf.position.set(x, 0.45, 0);
-      this.plantGroup.add(leaf);
-      return { stem, leaf };
+      leaf.position.set(0, 0.45, 0);
+      leaf.visible = false;
+      potGroup.add(leaf);
+
+      this.plantGroup.add(potGroup);
+      return { stem, leaf, soil };
     };
 
-    const exp = makePot(-0.55);
+    const exp = makePot(
+      -0.62,
+      '🧪 실험 화분 (변인 통제 대상)',
+      '물과 빛 조건을 바꿔가며 카툰 3D 식물의 잎 색깔·키·시듦 변화를 기준 화분과 비교 관찰해요.',
+      this.expPlantMount
+    );
     this.expStem = exp.stem;
     this.expLeaf = exp.leaf;
+    this.expSoilMesh = exp.soil;
 
-    const ctrl = makePot(0.15);
+    const ctrl = makePot(
+      0.08,
+      '🌿 기준 화분 (물·빛 모두 충분)',
+      '물과 빛을 모두 충분히 준 건강 기준 식물이에요. 실험 화분과 나란히 비교해요.',
+      this.ctrlPlantMount
+    );
     this.ctrlStem = ctrl.stem;
     this.ctrlLeaf = ctrl.leaf;
+
+    // Watering shower & Photosynthesis O2/vapor particle systems above experiment pot!
+    this.botanyWaterParticles = new LabParticleSystem({ mode: 'bubbles', colorHex: 0x38bdf8, count: 44, spreadRadius: 0.14, riseHeight: 0.38, speed: 1.1 });
+    this.botanyWaterParticles.points.position.set(-0.62, 0.25, 0);
+    this.botanyWaterParticles.setActive(false);
+    this.plantGroup.add(this.botanyWaterParticles.points);
+
+    this.botanyPhotoParticles = new LabParticleSystem({ mode: 'bubbles', colorHex: 0x4ade80, count: 40, spreadRadius: 0.18, riseHeight: 0.45, speed: 0.65 });
+    this.botanyPhotoParticles.points.position.set(-0.62, 0.38, 0);
+    this.botanyPhotoParticles.setActive(false);
+    this.plantGroup.add(this.botanyPhotoParticles.points);
 
     // Overhead grow lamp over experiment pot
     const lampArm = new THREE.Mesh(
       new THREE.CylinderGeometry(0.015, 0.015, 0.95, 10),
       new THREE.MeshStandardMaterial({ color: 0x455a64, metalness: 0.6 })
     );
-    lampArm.position.set(-0.88, 0.47, 0);
+    lampArm.position.set(-0.98, 0.47, 0);
     this.plantGroup.add(lampArm);
 
     this.growLampBulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.08, 16, 12),
       new THREE.MeshStandardMaterial({ color: 0xfff59d, emissive: 0xffeb3b, emissiveIntensity: 1.0 })
     );
-    this.growLampBulb.position.set(-0.55, 0.92, 0);
+    this.growLampBulb.position.set(-0.62, 0.92, 0);
     this.plantGroup.add(this.growLampBulb);
+
+    // Real CC0 Cartoon Botanical Specimens arranged on the right biology shelf!
+    this.spawnStaticCartoonPlant(
+      '/models/plants/carrot_root.glb',
+      new THREE.Vector3(-1.18, 0.0, 0.24),
+      0.32,
+      '🥕 당근 (저장 뿌리 · 6-1-07)',
+      '뿌리는 식물을 땅에 단단히 지지하고 물·무기양분을 흡수하며, 당근처럼 양분을 저장하기도 해요.'
+    );
+    this.spawnStaticCartoonPlant(
+      '/models/plants/corn_stalk.glb',
+      new THREE.Vector3(1.18, 0.0, -0.25),
+      0.62,
+      '🌽 옥수수 줄기 · 잎 (6-1-08)',
+      '줄기는 뿌리가 흡수한 물을 잎까지 운반하는 통로(물관) 역할을 하며 식물체를 지탱해요.'
+    );
+    this.spawnStaticCartoonPlant(
+      '/models/plants/potted_plant.glb',
+      new THREE.Vector3(1.16, 0.0, 0.34),
+      0.42,
+      '🪴 교실 관엽 화분 (증산 · 광합성)',
+      '잎의 기공을 통해 물이 수증기로 빠져나가는 증산작용과 빛으로 양분을 만드는 광합성이 일어나요.'
+    );
 
     // Stem cross-section disk (6-1-08 stained vascular bundles)
     this.stemCutDisk = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.04, 24),
       new THREE.MeshStandardMaterial({ color: 0xc5e1a5, roughness: 0.6 })
     );
-    this.stemCutDisk.position.set(0.82, 0.06, -0.2);
+    this.stemCutDisk.position.set(0.68, 0.06, -0.28);
+    this.stemCutDisk.userData.botanyTitle = '🔬 줄기 단면 (붉은 색소 물관)';
+    this.stemCutDisk.userData.botanyDesc = '줄기를 가로로 자르면 뿌리에서 올라온 물이 지나가는 관(물관)이 붉게 물든 모습을 관찰할 수 있어요.';
     this.plantGroup.add(this.stemCutDisk);
     for (let i = 0; i < 6; i++) {
       const ang = (i * Math.PI * 2) / 6;
@@ -298,16 +436,170 @@ export class LifeSceneManager {
 
     // Starch-test leaf (6-1-10)
     this.starchLeafExposed = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.015, 0.16),
+      new THREE.BoxGeometry(0.3, 0.015, 0.15),
       new THREE.MeshStandardMaterial({ color: 0x4caf50, roughness: 0.6 })
     );
-    this.starchLeafExposed.position.set(0.82, 0.02, 0.28);
+    this.starchLeafExposed.position.set(0.68, 0.02, 0.24);
+    this.starchLeafExposed.userData.botanyTitle = '🍃 잎의 광합성 · 녹말 검출 (6-1-10)';
+    this.starchLeafExposed.userData.botanyDesc = '빛을 받은 잎 부분은 광합성으로 녹말을 만들어 아이오딘 용액에 청람색으로 변해요.';
     this.plantGroup.add(this.starchLeafExposed);
     const foilStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.02, 0.17),
+      new THREE.BoxGeometry(0.1, 0.02, 0.16),
       new THREE.MeshStandardMaterial({ color: 0xcfd8dc, metalness: 0.7, roughness: 0.25 })
     );
     this.starchLeafExposed.add(foilStrip);
+  }
+
+  private async loadCartoonPlantTemplate(url: string): Promise<THREE.Group | null> {
+    const cached = this.plantModelCache.get(url);
+    if (cached) return cached.clone(true);
+    try {
+      const gltf = await this.gltfLoader.loadAsync(url);
+      const scene = gltf.scene;
+      scene.traverse((ch) => {
+        const m = ch as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      });
+      this.plantModelCache.set(url, scene);
+      return scene.clone(true);
+    } catch {
+      return null;
+    }
+  }
+
+  private spawnStaticCartoonPlant(url: string, pos: THREE.Vector3, targetH: number, title: string, desc: string): void {
+    void this.loadCartoonPlantTemplate(url).then((model) => {
+      if (!model) return;
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const sc = targetH / Math.max(0.05, size.y);
+      model.scale.setScalar(sc);
+      model.updateMatrixWorld(true);
+      const sb = new THREE.Box3().setFromObject(model);
+      const c = new THREE.Vector3();
+      sb.getCenter(c);
+      model.position.set(pos.x - c.x, pos.y - sb.min.y, pos.z - c.z);
+      model.userData.botanyTitle = title;
+      model.userData.botanyDesc = desc;
+      this.plantGroup.add(model);
+    });
+  }
+
+  private mountCartoonPlantStage(mount: THREE.Group, url: string, targetH: number, droopRad: number, tintHex?: number): void {
+    void this.loadCartoonPlantTemplate(url).then((model) => {
+      if (!model) return;
+      while (mount.children.length > 0) mount.remove(mount.children[0]);
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const sc = targetH / Math.max(0.05, size.y);
+      model.scale.setScalar(sc);
+      model.updateMatrixWorld(true);
+      const sb = new THREE.Box3().setFromObject(model);
+      const c = new THREE.Vector3();
+      sb.getCenter(c);
+      model.position.set(-c.x, -sb.min.y, -c.z);
+      model.rotation.z = droopRad;
+      if (tintHex !== undefined) {
+        model.traverse((ch) => {
+          const m = ch as THREE.Mesh;
+          if (m.isMesh && m.material) {
+            const mat = (Array.isArray(m.material) ? m.material[0] : m.material).clone() as THREE.MeshStandardMaterial;
+            if (mat.color) mat.color.lerp(new THREE.Color(tintHex), 0.45);
+            m.material = mat;
+          }
+        });
+      }
+      mount.add(model);
+    });
+  }
+
+  private showBotanyCallout(title: string, desc: string, worldPt: THREE.Vector3): void {
+    this.botanyInfo = {
+      ...this.botanyInfo,
+      selectedPartKo: title,
+      selectedPartDescKo: desc
+    };
+    if (this.plantPartLabelObj) {
+      this.plantGroup.remove(this.plantPartLabelObj);
+    }
+    const el = document.createElement('div');
+    el.className = 'css2d-part-callout';
+    el.innerHTML = `<div class="css2d-part-title">${title}</div><div class="css2d-part-desc">${desc}</div>`;
+    const obj = new CSS2DObject(el);
+    obj.position.set(worldPt.x, worldPt.y + 0.14, worldPt.z);
+    this.plantGroup.add(obj);
+    this.plantPartLabelObj = obj;
+  }
+
+  private updateBotanyAnimations(dt: number, elapsed: number): void {
+    // Gentle breeze sway on cartoon plants!
+    this.expPlantMount.rotation.x = Math.sin(elapsed * 2.0) * 0.035;
+    this.ctrlPlantMount.rotation.x = Math.sin(elapsed * 2.0 + 1.1) * 0.035;
+
+    if (this.wateringTimer > 0) {
+      this.wateringTimer = Math.max(0, this.wateringTimer - dt);
+      this.botanyWaterParticles?.update(dt, elapsed);
+      const bounce = 1 + Math.sin(elapsed * 14) * 0.06;
+      this.expPlantMount.scale.set(1, bounce, 1);
+      if (this.wateringTimer === 0) {
+        this.botanyWaterParticles?.setActive(false);
+        this.expPlantMount.scale.set(1, 1, 1);
+        this.botanyInfo.wateringActive = false;
+        this.onOrganClicked?.('botany');
+      }
+    }
+    if (this.photosynthesisOn) {
+      this.botanyPhotoParticles?.update(dt, elapsed);
+    }
+  }
+
+  // Public Interactive Botany API
+  getBotanyInfo(): BotanyUiInfo {
+    return { ...this.botanyInfo };
+  }
+
+  setBotanySpecies(species: BotanySpeciesId): void {
+    this.activeBotanySpecies = species;
+    this.botanyInfo.species = species;
+    this.lastExpGlbKey = '';
+    this.lastCtrlGlbKey = '';
+    this.onOrganClicked?.('botany');
+  }
+
+  triggerBotanyWatering(): void {
+    this.wateringTimer = 2.4;
+    this.botanyInfo.wateringActive = true;
+    this.botanyWaterParticles?.setActive(true);
+    if (this.expSoilMesh) {
+      (this.expSoilMesh.material as THREE.MeshStandardMaterial).color.setHex(0x2e1f15);
+    }
+    this.showBotanyCallout(
+      '💧 물주기 실행!',
+      '뿌리털이 흙 속 수분을 흡수해 줄기의 물관을 타고 잎까지 끌어올려 식물이 싱싱해져요!',
+      new THREE.Vector3(-0.62, 0.42, 0)
+    );
+    this.onOrganClicked?.('botany');
+  }
+
+  toggleBotanyPhotosynthesis(): void {
+    this.photosynthesisOn = !this.photosynthesisOn;
+    this.botanyInfo.photosynthesisActive = this.photosynthesisOn;
+    this.botanyPhotoParticles?.setActive(this.photosynthesisOn);
+    if (this.photosynthesisOn) {
+      this.showBotanyCallout(
+        '☀️ 광합성 · 증산작용 시연 중!',
+        '잎의 엽록체가 빛·물·이산화탄소로 양분(녹말)을 만들고, 산소(O₂)와 수증기를 밖으로 내보내요!',
+        new THREE.Vector3(-0.62, 0.56, 0)
+      );
+    }
+    this.onOrganClicked?.('botany');
   }
 
   private buildEcoStation(): void {
@@ -499,24 +791,40 @@ export class LifeSceneManager {
     this.microGroup.visible = state.viewMode === 'cell_micro';
     this.anatomyGroup.visible = state.viewMode === 'anatomy_health';
 
-    // 1. Plant Growth & Organs
+    // 1. Plant Growth & Organs (Powered by Real CC0 Cartoon GLB Growth Stages!)
     if (state.viewMode === 'plant_growth') {
       const res = evaluatePlantGrowth(state.expWater, state.expLight, state.plantDayIdx);
       const [exp, ctrl] = res.pots;
-      const expH = exp.height_cm * 0.055;
-      const ctrlH = ctrl.height_cm * 0.055;
+      const expH = Math.max(0.14, exp.height_cm * 0.042);
+      const ctrlH = Math.max(0.16, ctrl.height_cm * 0.042);
 
-      this.expStem.scale.set(1, expH, 1);
-      this.expStem.position.y = 0.22 + expH / 2;
-      this.expLeaf.position.y = 0.22 + expH;
-      (this.expLeaf.material as THREE.MeshStandardMaterial).color.setHex(
-        exp.leafStateKo === '시듦' ? 0x9e9d24 : exp.leafStateKo === '잎이 옅어짐' ? 0xdce775 : 0x43a047
-      );
-      this.expLeaf.rotation.z = exp.leafStateKo === '시듦' ? -0.55 : 0;
+      const pickStageUrl = (species: BotanySpeciesId, dayIdx: number, wilted: boolean): string => {
+        if (species === 'carrot') return '/models/plants/carrot_root.glb';
+        if (species === 'corn') return '/models/plants/corn_stalk.glb';
+        const st = wilted ? Math.min(2, dayIdx + 1) : dayIdx === 0 ? 1 : dayIdx === 1 ? 3 : 4;
+        return `/models/plants/${species}_stage${st}.glb`;
+      };
 
-      this.ctrlStem.scale.set(1, ctrlH, 1);
-      this.ctrlStem.position.y = 0.22 + ctrlH / 2;
-      this.ctrlLeaf.position.y = 0.22 + ctrlH;
+      const expUrl = pickStageUrl(this.activeBotanySpecies, state.plantDayIdx, exp.leafStateKo === '시듦');
+      const ctrlUrl = pickStageUrl(this.activeBotanySpecies, state.plantDayIdx, false);
+      const expTint = exp.leafStateKo === '시듦' ? 0x9e8f2a : exp.leafStateKo === '잎이 옅어짐' ? 0xdce775 : undefined;
+      const expDroop = exp.leafStateKo === '시듦' ? -0.34 : 0;
+
+      const expKey = `${expUrl}-${expH.toFixed(2)}-${expDroop}-${expTint ?? 'none'}`;
+      if (expKey !== this.lastExpGlbKey) {
+        this.lastExpGlbKey = expKey;
+        this.mountCartoonPlantStage(this.expPlantMount, expUrl, expH, expDroop, expTint);
+      }
+
+      const ctrlKey = `${ctrlUrl}-${ctrlH.toFixed(2)}`;
+      if (ctrlKey !== this.lastCtrlGlbKey) {
+        this.lastCtrlGlbKey = ctrlKey;
+        this.mountCartoonPlantStage(this.ctrlPlantMount, ctrlUrl, ctrlH, 0);
+      }
+
+      if (this.expSoilMesh && this.wateringTimer <= 0) {
+        (this.expSoilMesh.material as THREE.MeshStandardMaterial).color.setHex(state.expWater === 1 ? 0x3b281c : 0x7c624d);
+      }
 
       (this.growLampBulb.material as THREE.MeshStandardMaterial).emissiveIntensity = state.expLight === 1 ? 1.4 : 0.05;
       (this.starchLeafExposed.material as THREE.MeshStandardMaterial).color.setHex(
@@ -577,15 +885,19 @@ export class LifeSceneManager {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.labelRenderer.setSize(w, h);
   }
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.timer.dispose();
+    this.botanyWaterParticles?.dispose();
+    this.botanyPhotoParticles?.dispose();
     this.livingAnatomy?.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.labelRenderer.domElement.remove();
   }
 }
