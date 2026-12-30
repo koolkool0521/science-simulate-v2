@@ -990,3 +990,137 @@ textarea {
     order: 3;
   }
 }
+
+/* === Stylized/Toon CSS2D Hover Speech Bubble & Sub-mesh Callout Labels === */
+.css2d-hover-bubble {
+  background: rgba(255, 253, 245, 0.96);
+  color: #163042;
+  border: 2.5px solid #263238;
+  border-radius: 14px;
+  padding: 4px 12px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 0 rgba(38, 50, 56, 0.25);
+  pointer-events: none;
+}
+
+.css2d-part-callout {
+  background: rgba(255, 255, 255, 0.97);
+  border: 2.5px solid #ff922b;
+  border-radius: 14px;
+  padding: 8px 12px;
+  max-width: 230px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+.css2d-part-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: #c85a12;
+  margin-bottom: 3px;
+}
+.css2d-part-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.css2d-placeholder-tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(30, 41, 59, 0.9);
+  color: #fff;
+  padding: 4px 9px;
+  border-radius: 10px;
+  border: 1.5px solid #f59e0b;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.css2d-placeholder-tag small {
+  color: #fde68a;
+  font-size: 10px;
+}
+
+/* Collapsible Domain Apparatus Catalog Drawer */
+.manifest-drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+.manifest-tab-btn {
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: #fff;
+  color: #334155;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.manifest-tab-btn:hover {
+  border-color: #60a5fa;
+  background: #f0f9ff;
+}
+.manifest-tab-btn.active {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+.manifest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+.manifest-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 700;
+  font-size: 13px;
+  color: #163042;
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+.manifest-item-btn:hover {
+  border-color: #2589ff;
+  transform: translateY(-1px);
+}
+.manifest-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.manifest-badge.procedural {
+  background: #e7f5ff;
+  color: #1864ab;
+}
+.manifest-badge.glb_ready {
+  background: #e6fcf5;
+  color: #087f5b;
+}
+.manifest-badge.glb_missing,
+.manifest-badge.glb_checking {
+  background: #fff3bf;
+  color: #b05a00;
+}

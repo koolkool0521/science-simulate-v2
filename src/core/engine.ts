@@ -1,3 +1,4 @@
+import { TASKS_BY_ID } from './catalog.ts';
 import {
   addOrMergeSpecies,
   applyC01IfPresent,
@@ -489,6 +490,28 @@ export class ScienceLabEngine {
         };
       }
 
+      if (cmd.action === 'reset_bench_for_task') {
+        if (!cmd.taskId || !TASKS_BY_ID[cmd.taskId]) {
+          return { ok: false, code: 'INVALID_TASK', message: '유효하지 않은 실험 주제입니다.', state: this.getState() };
+        }
+        this.branchCounter += 1;
+        const fresh = createInitialLabAState(working.seed + this.branchCounter);
+        fresh.activeTaskId = cmd.taskId;
+        fresh.mode = working.mode;
+        fresh.branchId = `branch-${this.branchCounter}`;
+        fresh.observations = cloneState(working.observations);
+        fresh.mistakes = cloneState(working.mistakes);
+        this.undoStack.push(beforeSnapshot);
+        this.state = fresh;
+        this.pushNotice(fresh, 'info', 'TASK_SWITCH_CLEAN', `실험대를 깨끗이 정리하고 [${cmd.taskId}] 주제로 시작했습니다.`);
+        return {
+          ok: true,
+          code: 'TASK_SWITCH_CLEAN',
+          message: `실험대를 정리하고 [${cmd.taskId}] 주제로 전환했습니다.`,
+          state: this.getState()
+        };
+      }
+
       if (cmd.action === 'record_observation') {
         const snap = this.captureSnapshot(working);
         const rec: ObservationRecord = {
@@ -531,7 +554,22 @@ export class ScienceLabEngine {
               connections: [],
               meta: {}
             };
-            if (type === 'reagent_bottle' && cmd.sampleRole) {
+            if (type === 'reagent_bottle' && cmd.speciesId && SPECIES_CATALOG[cmd.speciesId]) {
+              const spec = SPECIES_CATALOG[cmd.speciesId];
+              const fillMass = Math.max(10, cmd.amount ?? 100);
+              const mmol = spec.molarMass_g_mol ? (fillMass / spec.molarMass_g_mol) * 1000 : 0;
+              newObj.contents.push({
+                speciesId: spec.id,
+                phase: spec.defaultPhase,
+                mmol,
+                mass_g: fillMass,
+                originId: id
+              });
+              expectedExternalMassDelta_g += fillMass;
+              if (typeof cmd.value === 'string') {
+                newObj.meta.reagentColorHex = cmd.value;
+              }
+            } else if (type === 'reagent_bottle' && cmd.sampleRole) {
               newObj.meta.sampleRole = cmd.sampleRole;
               if (cmd.sampleRole === 'vinegar_sim') {
                 newObj.contents.push({ speciesId: 'VINEGAR_SIM', phase: 'liquid', mmol: 0, mass_g: 120, originId: id });
@@ -548,9 +586,12 @@ export class ScienceLabEngine {
             if (type === 'battery') {
               newObj.meta.voltage_V = 1.5;
               newObj.meta.polarity = 1;
+              newObj.meta.batteryInserted = true;
             }
             if (type === 'bulb') newObj.meta.resistance_ohm = 6;
             if (type === 'switch') newObj.meta.switchClosed = false;
+            if (type === 'compass') newObj.meta.compassHeading_deg = 0;
+            if (type === 'magnet') newObj.meta.magnetActive = false;
             if (type === 'syringe') {
               newObj.meta.pistonVolume_mL = 40;
               newObj.meta.pressure_atm = 1.0;
@@ -879,6 +920,19 @@ export class ScienceLabEngine {
             }
           } else if (p === 'polarity') {
             obj.meta.polarity = Number(v) >= 0 ? 1 : -1;
+          } else if (p === 'batteryInserted') {
+            const ins = Boolean(v);
+            obj.meta.batteryInserted = ins;
+            obj.meta.voltage_V = ins ? 1.5 : 0;
+          } else if (p === 'magnetScan') {
+            obj.meta.magnetActive = true;
+            const heading = Number(v ?? 135);
+            for (const other of working.objects) {
+              if (other.type === 'compass') {
+                other.meta.compassHeading_deg = heading;
+              }
+            }
+            this.pushNotice(working, 'scientific', 'MAGNET_SCAN', '막대자석을 가까이 가져가자 주변 나침반 바늘과 철가루가 자기장에 반응했습니다!');
           } else if (p === 'probeTargetId') {
             obj.meta.probeTargetId = v ? String(v) : null;
           } else if (p === 'pressure_atm' && obj.type === 'syringe') {

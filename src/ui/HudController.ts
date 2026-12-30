@@ -23,10 +23,42 @@ import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState }
 import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
+import type {
+  AssetDomain,
+  AssetReadinessStatus,
+  ManifestAssetEntry,
+  SpawnedManifestInstance
+} from '../render/AssetManager.ts';
 import type { AdventureStateSnapshot, CarriedToolState, WebStationKind } from '../render/KidScientistAdventure.ts';
+import type { ReactionParticleMode } from '../render/LabParticleSystem.ts';
 import { renderAstroLeftPanel, renderAstroRightPanel } from './AstroPanelRenderer.ts';
+import {
+  getTaskBriefGuideKo,
+  type PublisherId,
+  PUBLISHERS,
+  sortTasksByPublisher
+} from '../core/publishers.ts';
+import {
+  REAGENT_CABINET_ITEMS,
+  REAGENT_SHELVES,
+  type ReagentShelfCategory
+} from '../core/reagentCabinet.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
 import { type LivingAnatomyUiActions, renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
+
+export interface ManifestUiActions {
+  getManifest: () => ManifestAssetEntry[];
+  getAssetStatus: (id: string) => AssetReadinessStatus;
+  getSpawnedInstances: () => SpawnedManifestInstance[];
+  getSelectedManifestId: () => string | null;
+  onSpawnManifest: (assetId: string) => void;
+  onSelectManifest: (instanceId: string | null) => void;
+  onDeleteManifest: (instanceId: string) => void;
+  onClearManifest: () => void;
+  onSetManifestLiquid: (fraction: number, colorHex: number) => void;
+  onSetManifestTemp: (tempC: number) => void;
+  onSetManifestReaction: (mode: ReactionParticleMode | null, colorHex?: number) => void;
+}
 
 export interface HudCallbacks {
   onCommand: (cmd: Command) => void;
@@ -55,7 +87,9 @@ export interface HudCallbacks {
   onAdventureInteract: () => void;
   onAdventurePickFromCabinet: (tool: CarriedToolState) => void;
   onOpenLivingAnatomy: () => void;
+  onToggleFirstPersonHands: (enabled: boolean) => void;
   anatomyActions?: LivingAnatomyUiActions;
+  manifestActions?: ManifestUiActions;
 }
 
 const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string; thumb?: string }> = [
@@ -95,9 +129,25 @@ export class HudController {
   private canvasHostD!: HTMLElement;
   private astroGroundStrip!: HTMLElement;
   private currentRoomTab: RoomId = 'A';
-  private unityHqOpen = false;
   private adventureSnap: AdventureStateSnapshot = { exploreMode: true, nearbyStation: null, carried: null };
   private openStationModal: WebStationKind | null = null;
+  private selectedPublisher: PublisherId = (() => {
+    try {
+      const saved = localStorage.getItem('science-sim-v2-publisher') as PublisherId | null;
+      if (saved && PUBLISHERS.some((p) => p.id === saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'standard';
+  })();
+  private activeReagentShelf: ReagentShelfCategory = 'acid';
+  private pendingTopicSwitchId: string | null = null;
+  private firstPersonHandsOn = true;
+  private manifestDrawerOpen = true;
+  private activeManifestDomain: AssetDomain = '물질';
+  private manifestLiquidPct = 60;
+  private manifestLiquidColor = 0x4fc3f7;
+  private manifestTempC = 25;
   private selectedId: string | null = null;
   private armedTool: ApparatusType | null = null;
   private armedToolLabel: string | null = null;
@@ -166,20 +216,6 @@ export class HudController {
     this.openStationModal = kind;
   }
 
-  private syncUnityStageVisibility(): void {
-    const stage = this.root.querySelector('#unity-hq-stage') as HTMLElement | null;
-    const iframe = this.root.querySelector('#unity-hq-iframe') as HTMLIFrameElement | null;
-    if (!stage || !iframe) return;
-    if (this.unityHqOpen) {
-      stage.style.display = 'flex';
-      if (!iframe.getAttribute('src')) {
-        iframe.setAttribute('src', '/unity-hq/index.html');
-      }
-    } else {
-      stage.style.display = 'none';
-    }
-  }
-
   private mountSkeleton(): void {
     this.root.innerHTML = `
       <div class="app-shell">
@@ -214,19 +250,6 @@ export class HudController {
             </div>
           </section>
           <aside class="sidebar right" id="right-panel"></aside>
-          <section class="unity-hq-stage" id="unity-hq-stage" style="display:none">
-            <div class="unity-hq-toolbar">
-              <div>
-                <div class="unity-hq-toolbar-title">🎮 Unity 6 고품질 모드 · 어린이 과학자 3D 탐험실</div>
-                <small style="color:#5c4c7a;font-weight:700">WASD/방향키 또는 바닥 클릭으로 이동 · 칠판·도구함·실험 책상·수레 트랙·관찰 기록대 앞에서 [E] 또는 큰 버튼 클릭!</small>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn sm grape" id="btn-unity-fullscreen">🖥️ 전체 화면</button>
-                <button class="btn sm primary" id="btn-unity-back">🧪 기본 과학실로 돌아가기</button>
-              </div>
-            </div>
-            <iframe id="unity-hq-iframe" class="unity-hq-frame" title="Unity 6 고품질 어린이 과학자 탐험실" allow="fullscreen"></iframe>
-          </section>
         </main>
         <div id="modal-root"></div>
         <div id="station-modal-root"></div>
@@ -239,17 +262,6 @@ export class HudController {
     this.canvasHostB = this.root.querySelector('#canvas-host-b') as HTMLElement;
     this.canvasHostD = this.root.querySelector('#canvas-host-d') as HTMLElement;
     this.astroGroundStrip = this.root.querySelector('#astro-ground-strip') as HTMLElement;
-
-    this.root.querySelector('#btn-unity-back')?.addEventListener('click', () => {
-      this.unityHqOpen = false;
-      this.syncUnityStageVisibility();
-      this.callbacks.onSwitchRoomTab(this.currentRoomTab);
-    });
-
-    this.root.querySelector('#btn-unity-fullscreen')?.addEventListener('click', () => {
-      const iframe = this.root.querySelector('#unity-hq-iframe') as HTMLIFrameElement | null;
-      iframe?.requestFullscreen?.();
-    });
 
     // Support drag-and-drop from tool cabinet onto the 3D Lab A canvas!
     this.canvasHostA.addEventListener('dragover', (e) => e.preventDefault());
@@ -368,7 +380,6 @@ export class HudController {
         .map((rid) => {
           const meta = ROOM_META[rid];
           const active =
-            !this.unityHqOpen &&
             this.currentRoomTab === rid &&
             !(rid === 'D' && stateD.viewMode === 'anatomy_health')
               ? 'active'
@@ -376,30 +387,19 @@ export class HudController {
           return `<button class="btn room-tab-btn ${active}" data-room="${rid}">${ROOM_ICONS[rid]} ${meta.name}</button>`;
         })
         .join('') +
-      `<button class="btn room-tab-btn ${!this.unityHqOpen && this.currentRoomTab === 'D' && stateD.viewMode === 'anatomy_health' ? 'active' : ''}" id="btn-living-anatomy-tab">🫀 인체구조모형</button>` +
-      `<button class="btn room-tab-btn ${this.unityHqOpen ? 'grape' : ''}" id="btn-unity-hq-tab">🎮 고품질 모드 (Unity)</button>`;
+      `<button class="btn room-tab-btn ${this.currentRoomTab === 'D' && stateD.viewMode === 'anatomy_health' ? 'active' : ''}" id="btn-living-anatomy-tab">❤️ 인체구조모형</button>`;
 
     tabsEl.querySelectorAll('[data-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const rid = btn.getAttribute('data-room') as RoomId;
-        this.unityHqOpen = false;
-        this.syncUnityStageVisibility();
         this.currentRoomTab = rid;
         this.callbacks.onSwitchRoomTab(rid);
       });
     });
 
     tabsEl.querySelector('#btn-living-anatomy-tab')?.addEventListener('click', () => {
-      this.unityHqOpen = false;
-      this.syncUnityStageVisibility();
       this.currentRoomTab = 'D';
       this.callbacks.onOpenLivingAnatomy();
-    });
-
-    tabsEl.querySelector('#btn-unity-hq-tab')?.addEventListener('click', () => {
-      this.unityHqOpen = true;
-      this.syncUnityStageVisibility();
-      this.renderTopBar(stateA, stateC, stateB, stateD, canUndo);
     });
 
     const actionsEl = this.root.querySelector('#top-actions')!;
@@ -481,6 +481,7 @@ export class HudController {
   ): void {
     const el = this.root.querySelector('#task-banner')!;
     const roomTasks = getTasksForRoom(this.currentRoomTab);
+    const sortedTasks = sortTasksByPublisher(roomTasks, this.selectedPublisher);
     const activeTaskId =
       this.currentRoomTab === 'C'
         ? stateC.activeTaskId
@@ -490,34 +491,59 @@ export class HudController {
         ? stateD.activeTaskId
         : stateA.activeTaskId;
     const activeView = toStudentTaskView(activeTaskId);
+    const activeTaskObj = roomTasks.find((t) => t.id === activeTaskId) ?? roomTasks[0];
+    const briefGuide = activeTaskObj ? getTaskBriefGuideKo(activeTaskObj) : activeView.submissionGuide;
 
     el.innerHTML = `
-      <div>
+      <div style="flex:1;min-width:240px">
         <div class="task-question"><span class="task-chip">오늘의 탐구</span> ${activeView.question}</div>
-        <small style="color: var(--muted);font-weight:700">
-          ${activeView.id} · ${activeView.unit} · 다른 주제를 골라도 실험대 위 도구는 그대로 남아요!
-        </small>
+        <div style="font-size:13px;color:#1b4965;font-weight:700;margin-top:4px;line-height:1.45">
+          💡 <b>실험 안내:</b> ${briefGuide}
+        </div>
       </div>
-      <select id="task-select" aria-label="탐구 주제 선택">
-        ${roomTasks
-          .map(
-            (t) =>
-              `<option value="${t.id}" ${t.id === activeTaskId ? 'selected' : ''}>${t.id} · ${t.q}</option>`
-          )
-          .join('')}
-      </select>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select id="publisher-select" aria-label="교과서 출판사 선택" style="min-height:42px;border-radius:12px;border:2px solid #d0bfff;background:#f8f0fc;color:#4a2574;font-weight:700;padding:0 10px">
+          ${PUBLISHERS.map(
+            (p) =>
+              `<option value="${p.id}" ${p.id === this.selectedPublisher ? 'selected' : ''}>📚 ${p.nameKo}</option>`
+          ).join('')}
+        </select>
+        <select id="task-select" aria-label="탐구 주제 선택">
+          ${sortedTasks
+            .map(
+              (item) =>
+                `<option value="${item.task.id}" ${item.task.id === activeTaskId ? 'selected' : ''}>${item.badgeText} · ${item.task.q}</option>`
+            )
+            .join('')}
+        </select>
+      </div>
     `;
+
+    const pubSel = el.querySelector('#publisher-select') as HTMLSelectElement;
+    pubSel.addEventListener('change', () => {
+      this.selectedPublisher = pubSel.value as PublisherId;
+      try {
+        localStorage.setItem('science-sim-v2-publisher', this.selectedPublisher);
+      } catch {
+        // ignore storage errors
+      }
+      this.renderTaskBanner(stateA, stateC, stateB, stateD);
+    });
 
     const sel = el.querySelector('#task-select') as HTMLSelectElement;
     sel.addEventListener('change', () => {
+      const nextId = sel.value;
       if (this.currentRoomTab === 'C') {
-        this.callbacks.onAstroCommand({ action: 'switch_task', taskId: sel.value });
+        this.callbacks.onAstroCommand({ action: 'switch_task', taskId: nextId });
       } else if (this.currentRoomTab === 'B') {
-        this.callbacks.onEarthCommand({ action: 'switch_task', taskId: sel.value });
+        this.callbacks.onEarthCommand({ action: 'switch_task', taskId: nextId });
       } else if (this.currentRoomTab === 'D') {
-        this.callbacks.onLifeCommand({ action: 'switch_task', taskId: sel.value });
+        this.callbacks.onLifeCommand({ action: 'switch_task', taskId: nextId });
       } else {
-        this.callbacks.onCommand({ action: 'switch_task', source: 'ui', taskId: sel.value });
+        if (nextId !== stateA.activeTaskId) {
+          this.pendingTopicSwitchId = nextId;
+          this.renderStationModal(stateA);
+        }
       }
     });
   }
@@ -594,6 +620,14 @@ export class HudController {
         }
       </div>
 
+      <div class="card" style="background:linear-gradient(135deg,#f8f0fc,#eef5ff);border-color:#c5a3ff">
+        <h3>🧪 시약함 · 약품 보관함</h3>
+        <small style="color:#4a2574;font-weight:700;display:block;margin-bottom:8px">산성·염기성·지시약·중성액체·고체가루 30종을 보관함에서 바로 꺼내세요!</small>
+        <button class="btn lg grape" id="btn-open-reagent-locker" style="width:100%">🧪 시약함 열기 (약품 꺼내기)</button>
+      </div>
+
+      ${this.renderManifestDrawerCard()}
+
       <div class="card">
         <h3>🧰 도구 꺼내기 <small>톡 누르고 실험대 클릭!</small></h3>
         <div class="tool-grid" id="tool-grid">
@@ -646,6 +680,14 @@ export class HudController {
         <img src="/textures/lab-action-flow.svg" alt="3D 실험 도구 상호작용 및 애니메이션 안내도" style="width:100%;border-radius:14px;border:2px solid var(--border)" />
       </details>
     `;
+
+    // Reagent Locker button
+    el.querySelector('#btn-open-reagent-locker')?.addEventListener('click', () => {
+      this.openStationModal = 'reagent_cabinet';
+      this.renderStationModal(state);
+    });
+
+    this.bindManifestDrawerEvents(el, state);
 
     // Chat submit
     const chatInput = el.querySelector('#chat-input') as HTMLInputElement;
@@ -806,12 +848,23 @@ export class HudController {
 
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
+      <button class="btn sm grape" id="btn-bar-reagents">🧪 시약함</button>
+      <button class="btn sm ${this.firstPersonHandsOn ? 'active' : ''}" id="btn-toggle-fp-hands">🖐️ 1인칭 손 ${this.firstPersonHandsOn ? 'ON' : 'OFF'}</button>
       <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
       <button class="btn sm" id="btn-cam-reset">🏠 원래 시점</button>
       <button class="btn sm primary" id="btn-step">▶️ 실험 10단계 진행</button>
       <button class="btn sm mint" id="btn-preset-c01">🫧 탄산 기체 예시</button>
       <button class="btn sm" id="btn-swap-mystery">🔀 시료 A/B 바꾸기</button>
     `;
+    bar.querySelector('#btn-bar-reagents')?.addEventListener('click', () => {
+      this.openStationModal = 'reagent_cabinet';
+      this.renderStationModal(state);
+    });
+    bar.querySelector('#btn-toggle-fp-hands')?.addEventListener('click', () => {
+      this.firstPersonHandsOn = !this.firstPersonHandsOn;
+      this.callbacks.onToggleFirstPersonHands(this.firstPersonHandsOn);
+      this.renderTelemetryAndOverlay(state);
+    });
     bar.querySelector('#btn-focus')?.addEventListener('click', () => this.callbacks.onFocusSelected());
     bar.querySelector('#btn-cam-reset')?.addEventListener('click', () => this.callbacks.onResetCamera());
     bar.querySelector('#btn-step')?.addEventListener('click', () =>
@@ -828,6 +881,212 @@ export class HudController {
 
     const plannedEl = this.root.querySelector('#planned-overlay')!;
     plannedEl.innerHTML = '';
+  }
+
+  private renderManifestDrawerCard(): string {
+    const ma = this.callbacks.manifestActions;
+    if (!ma) return '';
+    const allItems = ma.getManifest();
+    const domains: AssetDomain[] = ['물질', '생명', '에너지·물리', '지구와 우주'];
+    const filtered = allItems.filter((item) => item.domain === this.activeManifestDomain);
+    const spawned = ma.getSpawnedInstances();
+    const selectedInstId = ma.getSelectedManifestId();
+    const selectedInst = spawned.find((s) => s.instanceId === selectedInstId) ?? null;
+
+    const badgeFor = (status: AssetReadinessStatus): string => {
+      if (status === 'procedural') return '<span class="manifest-badge procedural">🎨 코드 생성</span>';
+      if (status === 'glb_ready') return '<span class="manifest-badge glb_ready">✅ .glb 로드 완료</span>';
+      if (status === 'glb_checking') return '<span class="manifest-badge glb_checking">⏳ 확인 중</span>';
+      return '<span class="manifest-badge glb_missing">📦 .glb 파일 필요</span>';
+    };
+
+    const hasLiquidCtrl = Boolean(selectedInst?.proceduralCtrl?.setLiquid);
+    const hasTempCtrl = Boolean(selectedInst?.proceduralCtrl?.setTemperatureC);
+    const hasReactionCtrl = Boolean(selectedInst?.proceduralCtrl?.setReactionEffect);
+
+    return `
+      <div class="card" id="manifest-drawer-card" style="background:linear-gradient(180deg,#ffffff,#f3f8ff);border-color:#93c5fd">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <h3 style="margin:0">📚 54종 교구 도감 소환</h3>
+          <button class="btn sm" id="btn-toggle-manifest-drawer" type="button" style="padding:4px 10px">
+            ${this.manifestDrawerOpen ? '접기 ▲' : '펼치기 ▼'}
+          </button>
+        </div>
+        ${
+          this.manifestDrawerOpen
+            ? `
+          <div class="manifest-drawer-tabs" role="tablist">
+            ${domains
+              .map(
+                (d) =>
+                  `<button type="button" class="manifest-tab-btn ${d === this.activeManifestDomain ? 'active' : ''}" data-manifest-domain="${d}">${d}</button>`
+              )
+              .join('')}
+          </div>
+          <div class="manifest-list" id="manifest-item-list">
+            ${filtered
+              .map((entry) => {
+                const st = ma.getAssetStatus(entry.id);
+                return `<button type="button" class="manifest-item-btn" data-manifest-spawn="${entry.id}" title="클릭하여 실험대 중앙(TABLE_TOP_Y)에 소환">
+                  <span style="text-align:left;line-height:1.25">
+                    <strong>${entry.name}</strong>
+                    <small style="display:block;color:#64748b;font-size:11px">${entry.type === 'glb' ? entry.filePath : 'Lathe / Toon 3D'}</small>
+                  </span>
+                  ${badgeFor(st)}
+                </button>`;
+              })
+              .join('')}
+          </div>
+
+          ${
+            spawned.length > 0
+              ? `
+            <div style="margin-top:10px;padding-top:8px;border-top:1.5px dashed #cbd5e1">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:12px;color:#1e3a8a">🔬 소환된 도감 교구 (${spawned.length})</strong>
+                <button type="button" class="btn sm danger" id="btn-manifest-clear-all" style="padding:3px 9px;font-size:11px">전체 초기화</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto">
+                ${spawned
+                  .map(
+                    (inst) => `
+                  <div style="display:flex;gap:4px;align-items:center">
+                    <button type="button" class="btn sm ${inst.instanceId === selectedInstId ? 'active' : ''}" data-manifest-select="${inst.instanceId}" style="flex:1;justify-content:space-between;padding:4px 8px;font-size:12px">
+                      <span>${inst.entry.name}${inst.isPlaceholder ? ' (임시)' : ''}</span>
+                      <small>${inst.entry.domain}</small>
+                    </button>
+                    <button type="button" class="btn sm danger" data-manifest-delete="${inst.instanceId}" title="삭제" style="padding:4px 8px">🗑️</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
+              ${
+                selectedInst && (hasLiquidCtrl || hasTempCtrl || hasReactionCtrl)
+                  ? `
+                <div style="margin-top:8px;padding:8px;border-radius:10px;background:#eef6ff;border:1px solid #bfdbfe;display:flex;flex-direction:column;gap:6px">
+                  <div style="font-size:12px;font-weight:800;color:#1d4ed8">🎛️ 선택 교구 제어: ${selectedInst.entry.name}</div>
+                  ${
+                    hasLiquidCtrl
+                      ? `
+                    <label style="font-size:11px;font-weight:700;color:#334155">
+                      액체 수위 (${this.manifestLiquidPct}%)
+                      <input type="range" id="manifest-liquid-range" min="0" max="100" value="${this.manifestLiquidPct}" style="width:100%" />
+                    </label>
+                    <div style="display:flex;gap:4px;flex-wrap:wrap">
+                      <button type="button" class="btn sm" data-manifest-color="0xef4444" style="font-size:11px;padding:3px 7px">🔴 산성(붉은색)</button>
+                      <button type="button" class="btn sm" data-manifest-color="0x7b4ba6" style="font-size:11px;padding:3px 7px">🟣 중성(보라색)</button>
+                      <button type="button" class="btn sm" data-manifest-color="0xfacc15" style="font-size:11px;padding:3px 7px">🟡 염기(노란색)</button>
+                      <button type="button" class="btn sm" data-manifest-color="0x4fc3f7" style="font-size:11px;padding:3px 7px">💧 맑은 물</button>
+                    </div>`
+                      : ''
+                  }
+                  ${
+                    hasReactionCtrl
+                      ? `
+                    <div style="display:flex;gap:4px;flex-wrap:wrap">
+                      <button type="button" class="btn sm" data-manifest-particle="bubbles" style="font-size:11px;padding:3px 7px">🫧 기포</button>
+                      <button type="button" class="btn sm" data-manifest-particle="steam" style="font-size:11px;padding:3px 7px">☁️ 수증기</button>
+                      <button type="button" class="btn sm" data-manifest-particle="smoke" style="font-size:11px;padding:3px 7px">🌋 연기</button>
+                      <button type="button" class="btn sm" data-manifest-particle="off" style="font-size:11px;padding:3px 7px">⏹️ 정지</button>
+                    </div>`
+                      : ''
+                  }
+                  ${
+                    hasTempCtrl
+                      ? `
+                    <label style="font-size:11px;font-weight:700;color:#334155">
+                      온도계 액체 기둥 (${this.manifestTempC}°C)
+                      <input type="range" id="manifest-temp-range" min="-10" max="100" value="${this.manifestTempC}" style="width:100%" />
+                    </label>`
+                      : ''
+                  }
+                </div>`
+                  : ''
+              }
+            </div>`
+              : '<small style="display:block;margin-top:6px;color:#64748b">교구를 클릭하면 실험대 중앙에 소환되며, 마우스를 올리면 이름표, 클릭하면 드래그·부위 탐색이 가능합니다.</small>'
+          }
+        `
+            : '<small style="color:#64748b">펼치기를 눌러 물질·생명·에너지·지구 54종 교구를 소환하세요.</small>'
+        }
+      </div>
+    `;
+  }
+
+  private bindManifestDrawerEvents(el: Element, state: RoomState): void {
+    const ma = this.callbacks.manifestActions;
+    if (!ma) return;
+
+    el.querySelector('#btn-toggle-manifest-drawer')?.addEventListener('click', () => {
+      this.manifestDrawerOpen = !this.manifestDrawerOpen;
+      this.renderLeftPanel(state);
+    });
+
+    el.querySelectorAll('[data-manifest-domain]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeManifestDomain = btn.getAttribute('data-manifest-domain') as AssetDomain;
+        this.renderLeftPanel(state);
+      });
+    });
+
+    el.querySelectorAll('[data-manifest-spawn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const assetId = btn.getAttribute('data-manifest-spawn');
+        if (assetId) ma.onSpawnManifest(assetId);
+      });
+    });
+
+    el.querySelectorAll('[data-manifest-select]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const instId = btn.getAttribute('data-manifest-select');
+        if (instId) ma.onSelectManifest(instId);
+      });
+    });
+
+    el.querySelectorAll('[data-manifest-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const instId = btn.getAttribute('data-manifest-delete');
+        if (instId) ma.onDeleteManifest(instId);
+      });
+    });
+
+    el.querySelector('#btn-manifest-clear-all')?.addEventListener('click', () => {
+      ma.onClearManifest();
+    });
+
+    const liqRange = el.querySelector('#manifest-liquid-range') as HTMLInputElement | null;
+    liqRange?.addEventListener('input', () => {
+      this.manifestLiquidPct = Number(liqRange.value);
+      ma.onSetManifestLiquid(this.manifestLiquidPct / 100, this.manifestLiquidColor);
+    });
+
+    el.querySelectorAll('[data-manifest-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = Number(btn.getAttribute('data-manifest-color'));
+        if (!Number.isNaN(hex)) {
+          this.manifestLiquidColor = hex;
+          if (this.manifestLiquidPct < 10) this.manifestLiquidPct = 60;
+          ma.onSetManifestLiquid(this.manifestLiquidPct / 100, this.manifestLiquidColor);
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-manifest-particle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-manifest-particle');
+        if (mode === 'off') {
+          ma.onSetManifestReaction(null);
+        } else if (mode === 'bubbles' || mode === 'steam' || mode === 'smoke' || mode === 'wind') {
+          ma.onSetManifestReaction(mode);
+        }
+      });
+    });
+
+    const tempRange = el.querySelector('#manifest-temp-range') as HTMLInputElement | null;
+    tempRange?.addEventListener('input', () => {
+      this.manifestTempC = Number(tempRange.value);
+      ma.onSetManifestTemp(this.manifestTempC);
+    });
   }
 
   private renderRightPanel(state: RoomState): void {
@@ -1110,13 +1369,94 @@ export class HudController {
     } else if (obj.type === 'thermometer') {
       const targets = state.objects.filter((o) => ['beaker', 'cup', 'evaporating_dish'].includes(o.type));
       specificControls = `
-        <div style="font-family:var(--font-display);font-size:22px;color:#d95d16">🌡️ ${tempC.toFixed(1)} ℃</div>
-        <div class="inspector-row">
-          <select id="probe-target" style="flex:1">
-            <option value="">실내 공기</option>
-            ${targets.map((t) => `<option value="${t.id}" ${obj.meta.probeTargetId === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
-          </select>
-          <button class="btn sm primary" id="btn-probe">재어보기</button>
+        <div class="step-box">
+          <div style="font-family:var(--font-display);font-size:22px;color:#d95d16">🌡️ ${tempC.toFixed(1)} ℃</div>
+          <div class="inspector-row">
+            <select id="probe-target" style="flex:1">
+              <option value="">실내 공기</option>
+              ${targets.map((t) => `<option value="${t.id}" ${obj.meta.probeTargetId === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
+            </select>
+            <button class="btn sm primary" id="btn-probe">🖐️ 담가서 온도 재기</button>
+          </div>
+        </div>
+      `;
+    } else if (obj.type === 'battery') {
+      const inserted = obj.meta.batteryInserted !== false && (obj.meta.voltage_V ?? 1.5) > 0.1;
+      const targets = state.objects.filter((o) => ['bulb', 'switch', 'hotplate'].includes(o.type));
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">🔋 건전지 상태: <b>${inserted ? '끼워짐 (1.5 V)' : '비어 있음 (0 V)'}</b></div>
+          <button class="btn lg ${inserted ? '' : 'active'}" id="btn-toggle-battery">
+            ${inserted ? '🖐️ 건전지 빼기' : '🖐️ AA 건전지 끼우기!'}
+          </button>
+          ${
+            targets.length > 0
+              ? `<div class="inspector-row" style="margin-top:6px">
+                  <select id="circuit-target" style="flex:1">
+                    ${targets.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
+                  </select>
+                  <button class="btn sm primary" id="btn-connect-wire">🔌 전선 연결</button>
+                </div>`
+              : `<small style="color:var(--muted)">도구함에서 전구·스위치를 꺼내 전선을 연결해 보세요!</small>`
+          }
+        </div>
+      `;
+    } else if (obj.type === 'switch') {
+      const closed = Boolean(obj.meta.switchClosed);
+      const targets = state.objects.filter((o) => ['battery', 'bulb', 'hotplate'].includes(o.type));
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">⚡ 스위치 상태: <b>${closed ? '닫힘 (전류 흐름 ON)' : '열림 (전류 차단 OFF)'}</b></div>
+          <button class="btn lg ${closed ? 'danger' : 'active'}" id="btn-toggle-switch">
+            ${closed ? '🖐️ 스위치 올려서 열기 (OFF)' : '🖐️ 손으로 스위치 누르기 (ON)'}
+          </button>
+          ${
+            targets.length > 0
+              ? `<div class="inspector-row" style="margin-top:6px">
+                  <select id="circuit-target" style="flex:1">
+                    ${targets.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
+                  </select>
+                  <button class="btn sm primary" id="btn-connect-wire">🔌 전선 연결</button>
+                </div>`
+              : ''
+          }
+        </div>
+      `;
+    } else if (obj.type === 'magnet') {
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">🧲 막대자석 (N극 빨강 · S극 파랑)</div>
+          <div class="inspector-row">
+            <button class="btn lg active" id="btn-magnet-scan-n">🖐️ N극으로 자석 움직이기</button>
+            <button class="btn lg primary" id="btn-magnet-scan-s">🖐️ S극으로 반대로 움직이기</button>
+          </div>
+          <small style="color:var(--muted)">실험대 위 나침반이나 철가루 근처에서 자석을 움직여 반응을 관찰하세요!</small>
+        </div>
+      `;
+    } else if (obj.type === 'compass') {
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">🧭 나침반 바늘 각도: <b>${(obj.meta.compassHeading_deg ?? 0).toFixed(0)}°</b></div>
+          <small style="color:var(--muted)">막대자석을 꺼내 움직이면 나침반 바늘이 자기장을 따라 회전해요!</small>
+        </div>
+      `;
+    } else if (obj.type === 'syringe') {
+      const vol = obj.meta.pistonVolume_mL ?? 40;
+      const pAtm = obj.meta.pressure_atm ?? 1.0;
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">💉 주사기 공기 부피: <b>${vol.toFixed(1)} mL</b> · 압력: <b>${pAtm.toFixed(2)} atm</b></div>
+          <div class="inspector-row">
+            <button class="btn lg active" id="btn-syringe-push">🖐️ 피스톤 꾹 밀기 (압축)</button>
+            <button class="btn lg primary" id="btn-syringe-pull">🖐️ 피스톤 당기기 (팽창)</button>
+          </div>
+        </div>
+      `;
+    } else if (obj.type === 'bulb') {
+      const lit = (obj.meta.brightness ?? 0) > 0.05;
+      specificControls = `
+        <div class="step-box">
+          <div class="step-title">💡 꼬마전구: <b>${lit ? '환하게 켜짐!' : '꺼짐 (전지·스위치 연결 필요)'}</b></div>
         </div>
       `;
     }
@@ -1252,6 +1592,32 @@ export class HudController {
       const target = (el.querySelector('#probe-target') as HTMLSelectElement).value;
       this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'probeTargetId', value: target });
     });
+
+    el.querySelector('#btn-toggle-battery')?.addEventListener('click', () => {
+      const currentlyIn = obj.meta.batteryInserted !== false && (obj.meta.voltage_V ?? 1.5) > 0.1;
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'batteryInserted', value: !currentlyIn });
+    });
+    el.querySelector('#btn-toggle-switch')?.addEventListener('click', () => {
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'switchClosed', value: !obj.meta.switchClosed });
+    });
+    el.querySelector('#btn-connect-wire')?.addEventListener('click', () => {
+      const target = (el.querySelector('#circuit-target') as HTMLSelectElement)?.value;
+      if (target) this.callbacks.onCommand({ action: 'connect', source: 'ui', from: obj.id, to: target });
+    });
+    el.querySelector('#btn-magnet-scan-n')?.addEventListener('click', () => {
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'magnetScan', value: 120 });
+    });
+    el.querySelector('#btn-magnet-scan-s')?.addEventListener('click', () => {
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'magnetScan', value: -120 });
+    });
+    el.querySelector('#btn-syringe-push')?.addEventListener('click', () => {
+      const nextP = Math.min(4.0, (obj.meta.pressure_atm ?? 1.0) + 0.65);
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'pressure_atm', value: nextP });
+    });
+    el.querySelector('#btn-syringe-pull')?.addEventListener('click', () => {
+      const nextP = Math.max(0.5, (obj.meta.pressure_atm ?? 1.0) - 0.45);
+      this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'pressure_atm', value: nextP });
+    });
   }
 
   private renderTeacherModal(
@@ -1352,6 +1718,47 @@ export class HudController {
   private renderStationModal(stateA: RoomState): void {
     const root = this.root.querySelector('#station-modal-root');
     if (!root) return;
+
+    // 1. Topic-Switch Bench Cleanup Confirmation Modal (highest priority!)
+    if (this.pendingTopicSwitchId && this.currentRoomTab === 'A') {
+      const nextTask = getTasksForRoom('A').find((t) => t.id === this.pendingTopicSwitchId);
+      const nextGuide = nextTask ? getTaskBriefGuideKo(nextTask) : '';
+      root.innerHTML = `
+        <div class="modal-backdrop">
+          <div class="modal-panel" style="max-width:560px">
+            <h2 style="margin:0;color:#1463c9">🧹 실험 주제를 바꿀까요?</h2>
+            <div class="card" style="background:#fff9eb;border-color:#ffd43b">
+              <div style="font-family:var(--font-display);font-size:18px;color:#102e38">${nextTask ? `${nextTask.id} · ${nextTask.q}` : this.pendingTopicSwitchId}</div>
+              <div style="font-size:14px;color:#1b4965;margin-top:6px;font-weight:700">💡 ${nextGuide}</div>
+            </div>
+            <p style="margin:0;font-weight:700;color:var(--muted)">새 실험을 시작하기 전에 실험대 위 도구들을 모두 정리할까요?</p>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="btn lg active" id="btn-topic-clean">🧹 실험대 깨끗이 정리하고 새 주제 시작</button>
+              <button class="btn lg primary" id="btn-topic-keep">🧪 기존 도구 그대로 두고 주제만 바꾸기</button>
+              <button class="btn sm" id="btn-topic-cancel">취소 (현재 주제 유지)</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#btn-topic-clean')?.addEventListener('click', () => {
+        const targetId = this.pendingTopicSwitchId!;
+        this.pendingTopicSwitchId = null;
+        this.callbacks.onCommand({ action: 'reset_bench_for_task', source: 'ui', taskId: targetId });
+      });
+      root.querySelector('#btn-topic-keep')?.addEventListener('click', () => {
+        const targetId = this.pendingTopicSwitchId!;
+        this.pendingTopicSwitchId = null;
+        this.callbacks.onCommand({ action: 'switch_task', source: 'ui', taskId: targetId });
+      });
+      root.querySelector('#btn-topic-cancel')?.addEventListener('click', () => {
+        this.pendingTopicSwitchId = null;
+        this.renderStationModal(stateA);
+        const sel = this.root.querySelector('#task-select') as HTMLSelectElement | null;
+        if (sel) sel.value = stateA.activeTaskId;
+      });
+      return;
+    }
+
     if (!this.openStationModal || this.currentRoomTab !== 'A') {
       root.innerHTML = '';
       return;
@@ -1360,7 +1767,60 @@ export class HudController {
     const activeView = toStudentTaskView(stateA.activeTaskId);
     let bodyHtml = '';
 
-    if (this.openStationModal === 'chalkboard') {
+    if (this.openStationModal === 'reagent_cabinet') {
+      const shelfItems = REAGENT_CABINET_ITEMS.filter((r) => r.category === this.activeReagentShelf);
+      const targetVessel =
+        (this.selectedId &&
+          stateA.objects.find((o) => o.id === this.selectedId && ['beaker', 'cup', 'evaporating_dish'].includes(o.type))) ||
+        stateA.objects.find((o) => ['beaker', 'cup', 'evaporating_dish'].includes(o.type)) ||
+        null;
+
+      bodyHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h2 style="margin:0;color:#6741d9">🧪 과학실 시약함 · 약품 보관함 (${REAGENT_CABINET_ITEMS.length}종)</h2>
+          <button class="btn sm" id="btn-close-station">닫기</button>
+        </div>
+        <p style="margin:0;color:var(--muted);font-weight:700;font-size:14px">
+          원하는 약품의 <b>시약병을 실험대로 가져오거나</b>, 현재 용기(<b>${targetVessel ? targetVessel.label : '비커 없음'}</b>)에 바로 넣을 수 있어요!
+        </p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${REAGENT_SHELVES.map(
+            (s) =>
+              `<button class="btn sm ${this.activeReagentShelf === s.id ? 'active' : ''}" data-shelf-tab="${s.id}">${s.icon} ${s.titleKo}</button>`
+          ).join('')}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;max-height:420px;overflow-y:auto;padding-right:4px">
+          ${shelfItems
+            .map((item) => {
+              const safetyBg =
+                item.safety === 'danger' ? '#ffe3e3' : item.safety === 'caution' ? '#fff3bf' : '#e6fcf5';
+              const safetyFg =
+                item.safety === 'danger' ? '#c92a2a' : item.safety === 'caution' ? '#b05a00' : '#087f5b';
+              return `
+                <div class="card" style="padding:10px;gap:6px;background:#ffffff">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <span style="width:20px;height:20px;border-radius:50%;background:${item.colorHex};border:2px solid #adb5bd;display:inline-block;flex-shrink:0"></span>
+                      <b style="font-size:15px">${item.nameKo}</b>
+                    </div>
+                    <span style="font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;background:${safetyBg};color:${safetyFg}">${item.safetyLabelKo}</span>
+                  </div>
+                  <small style="color:var(--muted);line-height:1.4">${item.hintKo}</small>
+                  <div style="display:flex;gap:6px;margin-top:4px">
+                    <button class="btn sm primary" style="flex:1;font-size:12px" data-spawn-reagent="${item.speciesId}" data-reagent-name="${item.nameKo}" data-reagent-color="${item.colorHex}">🧪 시약병 꺼내기</button>
+                    ${
+                      targetVessel
+                        ? `<button class="btn sm mint" style="flex:1;font-size:12px" data-direct-reagent="${item.speciesId}" data-reagent-amt="${item.defaultAmount}" data-reagent-unit="${item.unit}">💧 ${item.defaultAmount}${item.unit} 넣기</button>`
+                        : ''
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (this.openStationModal === 'chalkboard') {
       bodyHtml = `
         <div style="background:#1c5942;color:#fff;padding:20px;border-radius:18px;border:5px solid #c9935b">
           <h2 style="margin:0 0 8px;color:#ffe97d">📋 오늘의 과학 탐구 목표 (칠판)</h2>
@@ -1413,7 +1873,57 @@ export class HudController {
       `;
     }
 
-    root.innerHTML = `<div class="modal-backdrop"><div class="modal-panel" style="max-width:660px">${bodyHtml}</div></div>`;
+    root.innerHTML = `<div class="modal-backdrop"><div class="modal-panel" style="max-width:${this.openStationModal === 'reagent_cabinet' ? '820px' : '660px'}">${bodyHtml}</div></div>`;
+
+    root.querySelectorAll('[data-shelf-tab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.activeReagentShelf = b.getAttribute('data-shelf-tab') as ReagentShelfCategory;
+        this.renderStationModal(stateA);
+      });
+    });
+
+    root.querySelectorAll('[data-spawn-reagent]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sp = b.getAttribute('data-spawn-reagent')!;
+        const nameKo = b.getAttribute('data-reagent-name') || sp;
+        const colorHex = b.getAttribute('data-reagent-color') || '#7ccce5';
+        this.openStationModal = null;
+        this.callbacks.onSetExploreMode(false);
+        this.callbacks.onCommand({
+          action: 'spawn',
+          source: 'ui',
+          apparatusType: 'reagent_bottle',
+          count: 1,
+          label: `${nameKo} 시약병`,
+          speciesId: sp,
+          amount: 100,
+          value: colorHex
+        });
+      });
+    });
+
+    root.querySelectorAll('[data-direct-reagent]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sp = b.getAttribute('data-direct-reagent')!;
+        const amt = Number(b.getAttribute('data-reagent-amt') || 20);
+        const unit = (b.getAttribute('data-reagent-unit') || 'mL') as 'mL' | 'g';
+        const targetVessel =
+          (this.selectedId &&
+            stateA.objects.find((o) => o.id === this.selectedId && ['beaker', 'cup', 'evaporating_dish'].includes(o.type))) ||
+          stateA.objects.find((o) => ['beaker', 'cup', 'evaporating_dish'].includes(o.type));
+        if (!targetVessel) return;
+        this.openStationModal = null;
+        this.callbacks.onSetExploreMode(false);
+        this.callbacks.onCommand({
+          action: 'add_species',
+          source: 'ui',
+          to: targetVessel.id,
+          speciesId: sp,
+          amount: amt,
+          unit
+        });
+      });
+    });
 
     root.querySelector('#btn-close-station')?.addEventListener('click', () => {
       this.openStationModal = null;

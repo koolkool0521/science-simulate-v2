@@ -1,16 +1,26 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
+import { AssetManager, type SpawnedManifestInstance } from './AssetManager.ts';
+import { FirstPersonHands3D } from './FirstPersonHands3D.ts';
 import {
   type AdventureStateSnapshot,
   type CarriedToolState,
   KidScientistAdventure,
   type WebStationInfo
 } from './KidScientistAdventure.ts';
+import type { ReactionParticleMode } from './LabParticleSystem.ts';
 import { LivingHumanAnatomy } from './LivingHumanAnatomy.ts';
+import {
+  addToonOutline,
+  createToonMaterial,
+  makeStylizedChalkboardTexture,
+  TABLE_TOP_Y
+} from './ToonMaterials.ts';
 
 export interface SceneInteractionCallbacks {
   onSelectObject: (id: string | null) => void;
@@ -20,6 +30,7 @@ export interface SceneInteractionCallbacks {
   onTapBenchPlace: (worldPos: { x: number; y: number; z: number }) => void;
   onAdventureStateChanged?: (snap: AdventureStateSnapshot) => void;
   onAdventureStationInteract?: (station: WebStationInfo) => void;
+  onManifestStateChanged?: () => void;
 }
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.55, 2.05);
@@ -30,12 +41,21 @@ export class LabSceneManager {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private labelRenderer: CSS2DRenderer;
   private controls: OrbitControls;
   private timer: THREE.Timer;
   private visuals = new Map<string, ApparatusVisual>();
+  private assetManager: AssetManager;
+  private manifestInstances = new Map<string, SpawnedManifestInstance>();
+  private manifestSpawnCounter = 0;
+  private selectedManifestId: string | null = null;
+  private draggingManifestId: string | null = null;
+  private hoveredRoot: THREE.Object3D | null = null;
+  private hoverTooltipObj: CSS2DObject;
+  private hoverTooltipEl: HTMLDivElement;
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
-  private benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -TABLE_TOP_Y);
   private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.92);
   private draggingId: string | null = null;
   private selectedId: string | null = null;
@@ -49,6 +69,7 @@ export class LabSceneManager {
   private latestState: RoomState | null = null;
   private callbacks: SceneInteractionCallbacks;
   private resizeObserver: ResizeObserver;
+  private hands: FirstPersonHands3D;
   private animator: ActionAnimator;
   private adventure: KidScientistAdventure;
   private classroomAnatomy: LivingHumanAnatomy | null = null;
@@ -90,6 +111,24 @@ export class LabSceneManager {
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
+    // Synchronized CSS2DRenderer for crisp hover tooltips & 3D sub-mesh educational callout labels!
+    this.labelRenderer = new CSS2DRenderer();
+    this.labelRenderer.setSize(w, h);
+    this.labelRenderer.domElement.style.position = 'absolute';
+    this.labelRenderer.domElement.style.inset = '0';
+    this.labelRenderer.domElement.style.pointerEvents = 'none';
+    this.labelRenderer.domElement.style.zIndex = '4';
+    container.appendChild(this.labelRenderer.domElement);
+
+    this.hoverTooltipEl = document.createElement('div');
+    this.hoverTooltipEl.className = 'css2d-hover-bubble';
+    this.hoverTooltipEl.style.display = 'none';
+    this.hoverTooltipObj = new CSS2DObject(this.hoverTooltipEl);
+    this.scene.add(this.hoverTooltipObj);
+
+    this.assetManager = new AssetManager(() => this.callbacks.onManifestStateChanged?.());
+    void this.assetManager.probeAllGlbAvailability();
+
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(DEFAULT_TARGET);
     this.controls.enableDamping = true;
@@ -101,7 +140,8 @@ export class LabSceneManager {
 
     this.timer = new THREE.Timer();
     this.timer.connect(document);
-    this.animator = new ActionAnimator(this.scene);
+    this.hands = new FirstPersonHands3D(this.scene);
+    this.animator = new ActionAnimator(this.scene, this.hands);
 
     this.buildBrightScienceRoom();
     this.adventure = new KidScientistAdventure(
@@ -186,21 +226,57 @@ export class LabSceneManager {
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Main Lab Workbench (top surface at y = 0 for clean placement math!)
+    // Main Lab Workbench — Chemical-resistant dark top (y = TABLE_TOP_Y) + Warm stylized Toon oak wood frame!
     const topGeo = new THREE.BoxGeometry(3.4, 0.08, 1.35);
-    const topMat = new THREE.MeshStandardMaterial({ color: 0xeef3f4, roughness: 0.42, metalness: 0.05 });
+    const topMat = createToonMaterial(0x283845);
     const benchTop = new THREE.Mesh(topGeo, topMat);
-    benchTop.position.set(0.05, -0.04, 0.05);
+    benchTop.position.set(0.05, TABLE_TOP_Y - 0.04, 0.05);
     benchTop.receiveShadow = true;
     this.scene.add(benchTop);
 
     // Subtle dark rubber protective lab mat center
-    const matGeo = new THREE.BoxGeometry(3.2, 0.004, 1.18);
-    const matMat = new THREE.MeshStandardMaterial({ color: 0x2b434b, roughness: 0.78, metalness: 0.04 });
+    const matGeo = new THREE.BoxGeometry(3.16, 0.004, 1.16);
+    const matMat = createToonMaterial(0x1f2d38);
     const labMat = new THREE.Mesh(matGeo, matMat);
-    labMat.position.set(0.05, -0.001, 0.05);
+    labMat.position.set(0.05, TABLE_TOP_Y - 0.001, 0.05);
     labMat.receiveShadow = true;
     this.scene.add(labMat);
+
+    // Crisp wooden front trim border around bench top
+    const woodTrimMat = createToonMaterial(0xd9a066);
+    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(3.44, 0.082, 0.04), woodTrimMat);
+    frontTrim.position.set(0.05, TABLE_TOP_Y - 0.04, 0.725);
+    this.scene.add(frontTrim);
+
+    // Stylized classroom apparatus display shelf on back-right wall
+    const shelfWood = createToonMaterial(0xd2975e);
+    const shelfGroup = new THREE.Group();
+    shelfGroup.position.set(1.25, 0.25, -2.18);
+    const shelfBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.12, 0.04), createToonMaterial(0xeed7be));
+    shelfBack.position.set(0, 0.56, -0.14);
+    shelfGroup.add(shelfBack);
+    for (const sy of [0.16, 0.52, 0.88]) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.035, 0.28), shelfWood);
+      plank.position.set(0, sy, 0);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+      shelfGroup.add(plank);
+    }
+    for (const sx of [-0.57, 0.57]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.14, 0.28), shelfWood);
+      side.position.set(sx, 0.56, 0);
+      shelfGroup.add(side);
+    }
+    addToonOutline(shelfGroup, 1.015, 0x3e2723);
+    this.scene.add(shelfGroup);
+
+    // Stylized Korean science classroom chalk header strip above back wall
+    const chalkMini = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.85, 0.78),
+      new THREE.MeshBasicMaterial({ map: makeStylizedChalkboardTexture() })
+    );
+    chalkMini.position.set(-2.35, 1.62, -2.35);
+    this.scene.add(chalkMini);
 
     // Cart track rail on left side of bench
     const trackGeo = new THREE.BoxGeometry(1.15, 0.012, 0.28);
@@ -351,6 +427,93 @@ export class LabSceneManager {
     this.hqEnvTex = pmrem.fromScene(roomEnv, 0.04).texture;
     roomEnv.dispose();
     pmrem.dispose();
+  }
+
+  setFirstPersonHandsEnabled(enabled: boolean): void {
+    this.hands.setEnabled(enabled);
+  }
+
+  isFirstPersonHandsEnabled(): boolean {
+    return this.hands.isEnabled();
+  }
+
+  // === Manifest Apparatus Pipeline (Procedural + External GLB) ===
+
+  getAssetManager(): AssetManager {
+    return this.assetManager;
+  }
+
+  getSpawnedManifestInstances(): SpawnedManifestInstance[] {
+    return [...this.manifestInstances.values()];
+  }
+
+  getSelectedManifestId(): string | null {
+    return this.selectedManifestId;
+  }
+
+  async spawnManifestAsset(assetId: string): Promise<SpawnedManifestInstance | null> {
+    this.manifestSpawnCounter += 1;
+    const instanceId = `manifest-${assetId}-${this.manifestSpawnCounter}`;
+    const inst = await this.assetManager.loadOrCreateAsset(assetId, instanceId);
+    if (!inst) return null;
+
+    // Place cleanly near workbench center (staggered slightly so repeated spawns don't stack!)
+    const col = (this.manifestSpawnCounter - 1) % 5;
+    const row = Math.floor((this.manifestSpawnCounter - 1) / 5) % 3;
+    const x = -0.45 + col * 0.24;
+    const z = -0.18 + row * 0.24;
+    inst.group.position.set(x, TABLE_TOP_Y, z);
+
+    this.scene.add(inst.group);
+    this.manifestInstances.set(instanceId, inst);
+    this.selectedManifestId = instanceId;
+
+    // Automatically focus Workbench view so student immediately sees the spawned apparatus!
+    if (this.adventure.isExploreMode()) {
+      this.setExploreMode(false);
+    }
+    this.callbacks.onManifestStateChanged?.();
+    return inst;
+  }
+
+  selectManifestInstance(instanceId: string | null): void {
+    this.selectedManifestId = instanceId;
+    this.callbacks.onManifestStateChanged?.();
+  }
+
+  deleteManifestInstance(instanceId: string): void {
+    const inst = this.manifestInstances.get(instanceId);
+    if (!inst) return;
+    if (this.hoveredRoot === inst.group) this.clearHoverFeedback();
+    this.scene.remove(inst.group);
+    inst.proceduralCtrl?.dispose();
+    this.manifestInstances.delete(instanceId);
+    if (this.selectedManifestId === instanceId) this.selectedManifestId = null;
+    this.callbacks.onManifestStateChanged?.();
+  }
+
+  clearAllManifestInstances(): void {
+    for (const id of [...this.manifestInstances.keys()]) {
+      this.deleteManifestInstance(id);
+    }
+  }
+
+  setSelectedManifestLiquid(fraction: number, colorHex: number): void {
+    if (!this.selectedManifestId) return;
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    inst?.proceduralCtrl?.setLiquid?.(fraction, colorHex);
+  }
+
+  setSelectedManifestTemperature(tempC: number): void {
+    if (!this.selectedManifestId) return;
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    inst?.proceduralCtrl?.setTemperatureC?.(tempC);
+  }
+
+  setSelectedManifestReaction(mode: ReactionParticleMode | null, colorHex?: number): void {
+    if (!this.selectedManifestId) return;
+    const inst = this.manifestInstances.get(this.selectedManifestId);
+    inst?.proceduralCtrl?.setReactionEffect?.(mode, colorHex);
   }
 
   setExploreMode(explore: boolean): void {
@@ -593,6 +756,115 @@ export class LabSceneManager {
     return null;
   }
 
+  private setHoverEmissive(root: THREE.Object3D, active: boolean): void {
+    root.traverse((ch) => {
+      const mesh = ch as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.isOutline || mesh.userData.noOutline) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const sm = m as THREE.MeshStandardMaterial;
+        if (!sm || !sm.emissive) continue;
+        if (active) {
+          if (mesh.userData._origEmissiveHex === undefined) {
+            mesh.userData._origEmissiveHex = sm.emissive.getHex();
+            mesh.userData._origEmissiveInt = sm.emissiveIntensity ?? 0;
+          }
+          sm.emissive.setHex(0x22d3ee);
+          sm.emissiveIntensity = Math.max(0.32, mesh.userData._origEmissiveInt ?? 0);
+        } else if (mesh.userData._origEmissiveHex !== undefined) {
+          sm.emissive.setHex(mesh.userData._origEmissiveHex);
+          sm.emissiveIntensity = mesh.userData._origEmissiveInt ?? 0;
+          delete mesh.userData._origEmissiveHex;
+          delete mesh.userData._origEmissiveInt;
+        }
+      }
+    });
+  }
+
+  private clearHoverFeedback(): void {
+    if (this.hoveredRoot) {
+      this.setHoverEmissive(this.hoveredRoot, false);
+      this.hoveredRoot = null;
+    }
+    this.hoverTooltipEl.style.display = 'none';
+  }
+
+  private updateHoverTooltip(): void {
+    if (this.adventure.isExploreMode() || this.draggingId || this.draggingManifestId) {
+      this.clearHoverFeedback();
+      return;
+    }
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const allTargets: THREE.Object3D[] = [
+      ...[...this.manifestInstances.values()].map((m) => m.group),
+      ...[...this.visuals.values()].map((v) => v.group)
+    ];
+    const hits = this.raycaster.intersectObjects(allTargets, true);
+    if (hits.length === 0) {
+      this.clearHoverFeedback();
+      return;
+    }
+
+    let cur: THREE.Object3D | null = hits[0].object;
+    let foundRoot: THREE.Object3D | null = null;
+    let labelKo = '';
+    while (cur) {
+      if (cur.userData?.manifestInstanceId) {
+        foundRoot = cur;
+        labelKo = (cur.userData.hoverLabelKo as string) || '실험 교구';
+        break;
+      }
+      if (cur.userData?.objectId) {
+        foundRoot = cur;
+        const o = this.latestState?.objects.find((x) => x.id === cur!.userData.objectId);
+        labelKo = o?.label || (cur.userData.hoverLabelKo as string) || '실험 도구';
+        break;
+      }
+      cur = cur.parent;
+    }
+
+    if (!foundRoot) {
+      this.clearHoverFeedback();
+      return;
+    }
+
+    if (this.hoveredRoot !== foundRoot) {
+      this.clearHoverFeedback();
+      this.hoveredRoot = foundRoot;
+      this.setHoverEmissive(foundRoot, true);
+    }
+
+    const box = new THREE.Box3().setFromObject(foundRoot);
+    const topPos = new THREE.Vector3(
+      (box.min.x + box.max.x) * 0.5,
+      box.max.y + 0.045,
+      (box.min.z + box.max.z) * 0.5
+    );
+    this.hoverTooltipObj.position.copy(topPos);
+    this.hoverTooltipEl.textContent = labelKo;
+    this.hoverTooltipEl.style.display = 'block';
+  }
+
+  private findHitManifestInfo(): { inst: SpawnedManifestInstance; hitMesh: THREE.Mesh; point: THREE.Vector3 } | null {
+    if (this.manifestInstances.size === 0) return null;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const groups = [...this.manifestInstances.values()].map((m) => m.group);
+    const hits = this.raycaster.intersectObjects(groups, true);
+    if (hits.length === 0) return null;
+    const first = hits[0];
+    let cur: THREE.Object3D | null = first.object;
+    while (cur) {
+      if (cur.userData?.manifestInstanceId) {
+        const inst = this.manifestInstances.get(cur.userData.manifestInstanceId as string);
+        if (inst && (first.object as THREE.Mesh).isMesh) {
+          return { inst, hitMesh: first.object as THREE.Mesh, point: first.point.clone() };
+        }
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
   private bindPointerEvents(): void {
     const dom = this.renderer.domElement;
 
@@ -626,8 +898,21 @@ export class LabSceneManager {
         }
       }
 
+      // Check spawned Manifest apparatus first (supports sub-mesh organ inspection + dragging!)
+      const manifestHit = this.findHitManifestInfo();
+      if (manifestHit) {
+        this.selectedManifestId = manifestHit.inst.instanceId;
+        this.assetManager.inspectClickedSubMesh(manifestHit.inst, manifestHit.hitMesh, manifestHit.point);
+        this.draggingManifestId = manifestHit.inst.instanceId;
+        this.controls.enabled = false;
+        dom.setPointerCapture(e.pointerId);
+        this.callbacks.onManifestStateChanged?.();
+        return;
+      }
+
       const hitId = this.findHitObjectId();
       if (hitId) {
+        this.selectedManifestId = null;
         this.callbacks.onSelectObject(hitId);
         // Separate object drag from camera orbit! (00_README.md tablet requirement)
         const obj = this.latestState?.objects.find((o) => o.id === hitId);
@@ -637,13 +922,33 @@ export class LabSceneManager {
           dom.setPointerCapture(e.pointerId);
         }
       } else {
+        this.selectedManifestId = null;
         this.callbacks.onSelectObject(null);
+        this.callbacks.onManifestStateChanged?.();
       }
     });
 
     dom.addEventListener('pointermove', (e) => {
-      if (!this.draggingId) return;
       this.updatePointerFromEvent(e);
+      if (this.draggingManifestId) {
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
+          const inst = this.manifestInstances.get(this.draggingManifestId);
+          if (inst) {
+            inst.group.position.set(
+              Math.max(-1.45, Math.min(1.45, pt.x)),
+              TABLE_TOP_Y,
+              Math.max(-0.48, Math.min(0.48, pt.z))
+            );
+          }
+        }
+        return;
+      }
+      if (!this.draggingId) {
+        this.updateHoverTooltip();
+        return;
+      }
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const pt = new THREE.Vector3();
       if (this.raycaster.ray.intersectPlane(this.benchPlane, pt)) {
@@ -656,7 +961,19 @@ export class LabSceneManager {
       }
     });
 
+    dom.addEventListener('pointerleave', () => this.clearHoverFeedback());
+
     const endDrag = (e: PointerEvent) => {
+      if (this.draggingManifestId) {
+        this.draggingManifestId = null;
+        this.controls.enabled = true;
+        try {
+          dom.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
       if (!this.draggingId) return;
       const id = this.draggingId;
       this.draggingId = null;
@@ -754,6 +1071,7 @@ export class LabSceneManager {
     this.adventure.update(dt, elapsed, this.camera, this.controls.target);
     this.classroomAnatomy?.update(dt, elapsed);
     this.animator.update(dt, (id) => this.visuals.get(id)?.group);
+    this.hands.update(dt, elapsed, this.camera, !this.adventure.isExploreMode());
 
     if (this.dustMotes && this.dustMotes.visible && this.graphicsQuality === 'high') {
       this.dustMotes.rotation.y = elapsed * 0.025;
@@ -800,7 +1118,12 @@ export class LabSceneManager {
       }
     }
 
+    for (const inst of this.manifestInstances.values()) {
+      inst.proceduralCtrl?.update?.(dt, elapsed);
+    }
+
     this.renderer.render(this.scene, this.camera);
+    this.labelRenderer.render(this.scene, this.camera);
   }
 
   private handleResize(): void {
@@ -809,6 +1132,7 @@ export class LabSceneManager {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.labelRenderer.setSize(w, h);
   }
 
   dispose(): void {
@@ -816,6 +1140,9 @@ export class LabSceneManager {
     this.adventure.dispose();
     this.classroomAnatomy?.dispose();
     this.animator.dispose();
+    this.hands.dispose();
+    this.clearAllManifestInstances();
+    this.assetManager.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();
     this.controls.dispose();
@@ -823,5 +1150,6 @@ export class LabSceneManager {
     this.hqEnvTex?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.labelRenderer.domElement.remove();
   }
 }

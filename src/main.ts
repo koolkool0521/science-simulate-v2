@@ -150,6 +150,61 @@ function triggerSceneAnimationForCommand(cmd: Command, beforeState: RoomState, a
       colorHex: pickLiquidColorHex(undefined, cmd.action === 'add_marble' ? 'CaCO3' : cmd.speciesId),
       labelKo: cmd.action === 'add_marble' ? '대리석 투입!' : '시료 넣기!'
     });
+  } else if (cmd.action === 'mount') {
+    sceneA.playActionAnimation({
+      kind: 'mount',
+      actorId: cmd.id,
+      targetId: cmd.containerId ?? undefined,
+      colorHex: 0x2589ff,
+      labelKo: '손으로 올려놓기!'
+    });
+  } else if (cmd.action === 'set_param') {
+    if (cmd.param === 'batteryInserted') {
+      sceneA.playActionAnimation({
+        kind: 'insert_battery',
+        targetId: cmd.id,
+        colorHex: 0x2f9e44,
+        labelKo: cmd.value ? 'AA 건전지 끼우기!' : '건전지 빼기!'
+      });
+    } else if (cmd.param === 'switchClosed') {
+      sceneA.playActionAnimation({
+        kind: 'toggle_switch',
+        targetId: cmd.id,
+        colorHex: cmd.value ? 0xf59f00 : 0x868e96,
+        labelKo: cmd.value ? '스위치 눌러 닫기 (ON)!' : '스위치 열어 끄기 (OFF)!'
+      });
+    } else if (cmd.param === 'probeTargetId' && cmd.value) {
+      sceneA.playActionAnimation({
+        kind: 'measure_temp',
+        actorId: cmd.id,
+        targetId: String(cmd.value),
+        colorHex: 0xe03131,
+        labelKo: '온도계 담가 측정 중!'
+      });
+    } else if (cmd.param === 'magnetScan') {
+      const compass = afterState.objects.find((o) => o.type === 'compass');
+      sceneA.playActionAnimation({
+        kind: 'use_magnet',
+        actorId: cmd.id,
+        targetId: compass?.id ?? cmd.id,
+        colorHex: 0xe03131,
+        labelKo: '막대자석으로 자기장 탐색!'
+      });
+    } else if (cmd.param === 'pressure_atm') {
+      sceneA.playActionAnimation({
+        kind: 'operate_syringe',
+        targetId: cmd.id,
+        colorHex: 0x15aabf,
+        labelKo: '주사기 피스톤 조작!'
+      });
+    } else if (cmd.param === 'power_W') {
+      sceneA.playActionAnimation({
+        kind: 'turn_hotplate',
+        targetId: cmd.id,
+        colorHex: 0xff5722,
+        labelKo: `가열 다이얼 ${cmd.value}W 조절!`
+      });
+    }
   } else if (cmd.action === 'step_physics') {
     const cartBefore = findBefore('cart-1');
     const cartAfter = findAfter('cart-1');
@@ -393,6 +448,9 @@ const hud = new HudController(appRoot, {
     sceneD?.focusAnatomyView();
     refreshAll(false);
   },
+  onToggleFirstPersonHands: (enabled) => {
+    sceneA.setFirstPersonHandsEnabled(enabled);
+  },
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -432,6 +490,33 @@ const hud = new HudController(appRoot, {
     onSelectOrgan: (organId) => {
       sceneD?.selectAnatomyOrgan(organId);
       refreshAll(false);
+    }
+  },
+  manifestActions: {
+    getManifest: () => sceneA?.getAssetManager().getManifest() ?? [],
+    getAssetStatus: (id) => sceneA?.getAssetManager().getStatus(id) ?? 'glb_checking',
+    getSpawnedInstances: () => sceneA?.getSpawnedManifestInstances() ?? [],
+    getSelectedManifestId: () => sceneA?.getSelectedManifestId() ?? null,
+    onSpawnManifest: (assetId) => {
+      void sceneA?.spawnManifestAsset(assetId);
+    },
+    onSelectManifest: (instanceId) => {
+      sceneA?.selectManifestInstance(instanceId);
+    },
+    onDeleteManifest: (instanceId) => {
+      sceneA?.deleteManifestInstance(instanceId);
+    },
+    onClearManifest: () => {
+      sceneA?.clearAllManifestInstances();
+    },
+    onSetManifestLiquid: (fraction, colorHex) => {
+      sceneA?.setSelectedManifestLiquid(fraction, colorHex);
+    },
+    onSetManifestTemp: (tempC) => {
+      sceneA?.setSelectedManifestTemperature(tempC);
+    },
+    onSetManifestReaction: (mode, colorHex) => {
+      sceneA?.setSelectedManifestReaction(mode, colorHex);
     }
   }
 });
@@ -526,7 +611,12 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     refreshAll(false);
   },
   onAdventureStationInteract: (station) => {
-    if (station.kind === 'chalkboard' || station.kind === 'cabinet' || station.kind === 'observation_desk') {
+    if (
+      station.kind === 'chalkboard' ||
+      station.kind === 'cabinet' ||
+      station.kind === 'reagent_cabinet' ||
+      station.kind === 'observation_desk'
+    ) {
       hud.openWebStationModal(station.kind);
       refreshAll(false);
     } else if (station.kind === 'workbench') {
@@ -558,6 +648,9 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
       sceneD?.focusAnatomyView();
       refreshAll(false);
     }
+  },
+  onManifestStateChanged: () => {
+    refreshAll(false);
   }
 });
 
@@ -614,14 +707,20 @@ window.addEventListener('keydown', (e) => {
     else if (activeRoomTab === 'D') engineD.undo();
     else engineA.undo();
     refreshAll();
-  } else if (e.key === 'Delete' && activeRoomTab === 'A' && selectedObjectId) {
-    e.preventDefault();
-    const targetId = selectedObjectId;
-    selectedObjectId = null;
-    hud.setSelectedId(null);
-    sceneA.setSelectedObject(null);
-    engineA.execute({ action: 'remove', source: 'keyboard', id: targetId });
-    refreshAll();
+  } else if (e.key === 'Delete' && activeRoomTab === 'A') {
+    const selManifest = sceneA.getSelectedManifestId();
+    if (selManifest) {
+      e.preventDefault();
+      sceneA.deleteManifestInstance(selManifest);
+    } else if (selectedObjectId) {
+      e.preventDefault();
+      const targetId = selectedObjectId;
+      selectedObjectId = null;
+      hud.setSelectedId(null);
+      sceneA.setSelectedObject(null);
+      engineA.execute({ action: 'remove', source: 'keyboard', id: targetId });
+      refreshAll();
+    }
   } else if (e.key.toLowerCase() === 'r') {
     if (activeRoomTab === 'C') sceneC.resetCamera();
     else if (activeRoomTab === 'B') sceneB.resetCamera();

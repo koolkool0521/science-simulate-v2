@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { getContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
 import type { LabObject } from '../core/types.ts';
+import { addToonOutline, createPhysicalGlassMaterial, createToonMaterial } from './ToonMaterials.ts';
 
 const sharedGltfLoader = new GLTFLoader();
 
@@ -26,13 +27,30 @@ function loadScultaModel(
           mesh.castShadow = true;
           mesh.receiveShadow = true;
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of mats) {
-            if (mat && mat.transparent) {
-              mat.depthWrite = false;
+          const nextMats = mats.map((mat) => {
+            if (!mat) return mat;
+            const std = mat as THREE.MeshStandardMaterial;
+            if (mat.transparent || (std.name && /glass|clear|lens|globe/i.test(std.name))) {
+              const glass = createPhysicalGlassMaterial({
+                color: std.color ? std.color.getHex() : 0xf0faff,
+                transmission: 0.88,
+                ior: 1.5,
+                roughness: 0.05
+              });
+              glass.name = std.name;
+              return glass;
             }
-          }
+            const toon = createToonMaterial(std.color ? std.color.getHex() : 0xdbe4ea, {
+              map: std.map ?? null,
+              unique: Boolean(std.name && /rubber|bulb/i.test(std.name))
+            });
+            toon.name = std.name;
+            return toon;
+          });
+          mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
         }
       });
+      addToonOutline(m, 1.028, 0x263238);
       if (fallback) fallback.visible = false;
       parent.add(m);
       onLoaded?.(m);
@@ -735,12 +753,13 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
       }
     };
   } else if (obj.type === 'reagent_bottle') {
-    const col =
-      obj.meta.sampleRole === 'indicator_cabbage'
-        ? 0x7b2cbf
-        : obj.meta.sampleRole === 'vinegar_sim'
-        ? 0xd6a94b
-        : 0x4aa3b8;
+    const col = obj.meta.reagentColorHex
+      ? new THREE.Color(obj.meta.reagentColorHex).getHex()
+      : obj.meta.sampleRole === 'indicator_cabbage'
+      ? 0x7b2cbf
+      : obj.meta.sampleRole === 'vinegar_sim'
+      ? 0xd6a94b
+      : getLiquidHex(obj);
     const innerLiqGeo = track(new THREE.CylinderGeometry(0.044, 0.044, 0.088, 22));
     const innerLiqMat = track(new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.85, roughness: 0.15 }));
     const innerLiq = new THREE.Mesh(innerLiqGeo, innerLiqMat);
@@ -754,6 +773,18 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     body.position.y = 0.08;
     bottleFallback.add(body);
     group.add(bottleFallback);
+
+    // Clear Korean reagent name label right on front of the bottle
+    const lblGeo = track(new THREE.PlaneGeometry(0.11, 0.042));
+    const lblMat = track(
+      new THREE.MeshBasicMaterial({
+        map: track(makeCanvasLabelTexture([obj.label.slice(0, 9)], '#fffdf5', '#102e38', 200, 76)),
+        transparent: true
+      })
+    );
+    const lbl = new THREE.Mesh(lblGeo, lblMat);
+    lbl.position.set(0, 0.068, 0.056);
+    group.add(lbl);
 
     loadScultaModel(group, '/models/reagent-bottle.glb', 1.32, bottleFallback);
   } else if (obj.type === 'dropper') {
@@ -908,9 +939,58 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     fallbackBox.add(tag);
     group.add(fallbackBox);
 
+    const cellParts: THREE.Object3D[] = [];
+    const switchParts: THREE.Object3D[] = [];
+    const plungerParts: THREE.Object3D[] = [];
+    const compassNeedleParts: THREE.Object3D[] = [];
+
     if (mapped) {
-      loadScultaModel(group, mapped.url, mapped.scale, fallbackBox, undefined, mapped.yaw ?? 0);
+      loadScultaModel(
+        group,
+        mapped.url,
+        mapped.scale,
+        fallbackBox,
+        (root) => {
+          root.traverse((ch) => {
+            const nm = ch.name.toLowerCase();
+            if (obj.type === 'battery' && (nm.includes('cell_'))) cellParts.push(ch);
+            if (obj.type === 'switch' && (nm.includes('blade') || nm.includes('knob_handle'))) switchParts.push(ch);
+            if (obj.type === 'syringe' && (nm.includes('plunger') || nm.includes('rubber_seal'))) plungerParts.push(ch);
+            if (obj.type === 'compass' && nm.includes('needle')) compassNeedleParts.push(ch);
+          });
+        },
+        mapped.yaw ?? 0
+      );
     }
+
+    let curNeedleRad = 0;
+    let curBladeRot = 0;
+    let curPlungerY = 0;
+    updateFn = (o) => {
+      if (o.type === 'battery') {
+        const inserted = o.meta.batteryInserted !== false && (o.meta.voltage_V ?? 1.5) > 0.1;
+        cellParts.forEach((p) => (p.visible = inserted));
+      } else if (o.type === 'switch') {
+        const targetRot = o.meta.switchClosed ? -0.42 : 0.05;
+        curBladeRot = THREE.MathUtils.lerp(curBladeRot, targetRot, 0.2);
+        switchParts.forEach((p) => {
+          p.rotation.z = curBladeRot;
+        });
+      } else if (o.type === 'syringe') {
+        const vol = o.meta.pistonVolume_mL ?? 40;
+        const targetY = ((vol - 40) / 40) * 0.045;
+        curPlungerY = THREE.MathUtils.lerp(curPlungerY, targetY, 0.18);
+        plungerParts.forEach((p) => {
+          p.position.y = curPlungerY;
+        });
+      } else if (o.type === 'compass') {
+        const targetRad = THREE.MathUtils.degToRad(o.meta.compassHeading_deg ?? 0);
+        curNeedleRad = THREE.MathUtils.lerp(curNeedleRad, targetRad, 0.12);
+        compassNeedleParts.forEach((p) => {
+          p.rotation.y = curNeedleRad;
+        });
+      }
+    };
   }
 
   return {

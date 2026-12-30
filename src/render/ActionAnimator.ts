@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { FirstPersonHands3D } from './FirstPersonHands3D.ts';
 
 export type ActionAnimKind =
   | 'dip_dropper'
@@ -7,7 +8,14 @@ export type ActionAnimKind =
   | 'stir'
   | 'filter'
   | 'add_species'
-  | 'push_cart';
+  | 'push_cart'
+  | 'insert_battery'
+  | 'toggle_switch'
+  | 'measure_temp'
+  | 'use_magnet'
+  | 'operate_syringe'
+  | 'turn_hotplate'
+  | 'mount';
 
 export interface ActiveActionAnim {
   kind: ActionAnimKind;
@@ -66,10 +74,13 @@ export class ActionAnimator {
   private pourStream: THREE.Mesh;
   private stirRod: THREE.Mesh;
   private pushArrow: THREE.Group;
+  private magnetFieldRing: THREE.Mesh;
   private toastSprite: THREE.Sprite | null = null;
+  private hands: FirstPersonHands3D | null = null;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, hands?: FirstPersonHands3D) {
     this.scene = scene;
+    this.hands = hands ?? null;
     this.scene.add(this.fxGroup);
 
     const dropGeo = new THREE.SphereGeometry(0.014, 12, 10);
@@ -128,6 +139,14 @@ export class ActionAnimator {
     this.pushArrow.add(shaft, head);
     this.pushArrow.visible = false;
     this.fxGroup.add(this.pushArrow);
+
+    this.magnetFieldRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.006, 10, 32),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.78 })
+    );
+    this.magnetFieldRing.rotation.x = Math.PI / 2;
+    this.magnetFieldRing.visible = false;
+    this.fxGroup.add(this.magnetFieldRing);
   }
 
   trigger(spec: {
@@ -145,11 +164,18 @@ export class ActionAnimator {
     const durationMap: Record<ActionAnimKind, number> = {
       dip_dropper: 1.55,
       apply_dropper: 1.45,
-      transfer: 1.45,
-      stir: 1.3,
+      transfer: 1.55,
+      stir: 1.35,
       filter: 1.7,
-      add_species: 1.0,
-      push_cart: 1.1
+      add_species: 1.15,
+      push_cart: 1.1,
+      insert_battery: 1.45,
+      toggle_switch: 1.05,
+      measure_temp: 1.75,
+      use_magnet: 1.65,
+      operate_syringe: 1.35,
+      turn_hotplate: 1.15,
+      mount: 1.1
     };
     this.active = {
       kind: spec.kind,
@@ -189,6 +215,8 @@ export class ActionAnimator {
     this.pourStream.visible = false;
     this.stirRod.visible = false;
     this.pushArrow.visible = false;
+    this.magnetFieldRing.visible = false;
+    this.hands?.setIdle();
     if (this.toastSprite) {
       this.fxGroup.remove(this.toastSprite);
       (this.toastSprite.material as THREE.SpriteMaterial).map?.dispose();
@@ -216,11 +244,9 @@ export class ActionAnimator {
     }
 
     if (anim.kind === 'dip_dropper' && actor) {
-      // Phase 1 (0..0.3): fly above source bottle
-      // Phase 2 (0.3..0.68): dip tip into liquid, pulse bulb & show rising suction glow ring!
-      // Phase 3 (0.68..1.0): lift up filled & return to resting spot
       const hoverPos = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.28, anim.targetPos.z);
       const dipPos = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.13, anim.targetPos.z);
+      let pinch = 0;
 
       if (u < 0.3) {
         actor.position.lerpVectors(anim.actorRestPos, hoverPos, smooth(u / 0.3));
@@ -228,7 +254,7 @@ export class ActionAnimator {
         const sub = (u - 0.3) / 0.38;
         const dipCurve = Math.sin(sub * Math.PI);
         actor.position.lerpVectors(hoverPos, dipPos, dipCurve);
-        // Squeeze & puff scale pulse on dropper
+        pinch = Math.sin(sub * Math.PI * 2) * 0.5 + 0.5;
         const pulse = 1 + Math.sin(sub * Math.PI * 3) * 0.12;
         actor.scale.set(pulse, 1, pulse);
 
@@ -240,16 +266,21 @@ export class ActionAnimator {
         actor.scale.set(1, 1, 1);
         actor.position.lerpVectors(hoverPos, anim.actorRestPos, smooth((u - 0.68) / 0.32));
       }
+      this.hands?.setRightTarget(
+        new THREE.Vector3(actor.position.x + 0.03, actor.position.y + 0.21, actor.position.z + 0.06),
+        new THREE.Euler(-0.25, -0.35, -0.25),
+        'pinch_dropper',
+        pinch
+      );
     } else if (anim.kind === 'apply_dropper' && actor) {
-      // Phase 1 (0..0.25): fly over target cup
-      // Phase 2 (0.25..0.75): squeeze drops falling into cup + expanding color ripple ring!
-      // Phase 3 (0.75..1.0): return to resting spot
       const hoverPos = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.26, anim.targetPos.z);
+      let pinch = 0;
       if (u < 0.25) {
         actor.position.lerpVectors(anim.actorRestPos, hoverPos, smooth(u / 0.25));
       } else if (u < 0.75) {
         const sub = (u - 0.25) / 0.5;
         actor.position.copy(hoverPos);
+        pinch = 0.5 + 0.5 * Math.sin(sub * Math.PI * 4);
         const sq = 1 - Math.sin(sub * Math.PI * 4) * 0.1;
         actor.scale.set(sq, 1.05, sq);
 
@@ -273,17 +304,24 @@ export class ActionAnimator {
         actor.scale.set(1, 1, 1);
         actor.position.lerpVectors(hoverPos, anim.actorRestPos, smooth((u - 0.75) / 0.25));
       }
+      this.hands?.setRightTarget(
+        new THREE.Vector3(actor.position.x + 0.03, actor.position.y + 0.21, actor.position.z + 0.06),
+        new THREE.Euler(-0.22, -0.35, -0.25),
+        'pinch_dropper',
+        pinch
+      );
     } else if (anim.kind === 'transfer' && actor) {
-      // Lift source beaker beside target, tilt 52°, draw liquid stream arc, return!
       const sideDir = anim.actorRestPos.x <= anim.targetPos.x ? -1 : 1;
       const pourPos = new THREE.Vector3(anim.targetPos.x + sideDir * 0.14, anim.targetPos.y + 0.25, anim.targetPos.z);
+      let tilt = 0;
       if (u < 0.25) {
         actor.position.lerpVectors(anim.actorRestPos, pourPos, smooth(u / 0.25));
         actor.rotation.z = 0;
       } else if (u < 0.75) {
         const sub = (u - 0.25) / 0.5;
         actor.position.copy(pourPos);
-        actor.rotation.z = -sideDir * Math.sin(sub * Math.PI) * 0.92;
+        tilt = -sideDir * Math.sin(sub * Math.PI) * 0.92;
+        actor.rotation.z = tilt;
         this.pourStream.visible = true;
         this.pourStream.position.set(anim.targetPos.x + sideDir * 0.03, anim.targetPos.y + 0.15, anim.targetPos.z);
         this.pourStream.rotation.z = sideDir * 0.18;
@@ -298,8 +336,12 @@ export class ActionAnimator {
         actor.rotation.z = 0;
         actor.position.lerpVectors(pourPos, anim.actorRestPos, smooth((u - 0.75) / 0.25));
       }
+      this.hands?.setRightTarget(
+        new THREE.Vector3(actor.position.x + 0.075, actor.position.y + 0.09, actor.position.z + 0.07),
+        new THREE.Euler(-0.15, -0.45, tilt * 0.85 - 0.9),
+        'grip_beaker'
+      );
     } else if (anim.kind === 'stir') {
-      // Glass stirring rod orbits smoothly inside beaker!
       this.stirRod.visible = true;
       const ang = u * Math.PI * 6;
       this.stirRod.position.set(
@@ -311,10 +353,19 @@ export class ActionAnimator {
       this.rippleRing.visible = true;
       this.rippleRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.09, anim.targetPos.z);
       this.rippleRing.scale.setScalar(0.8 + ((u * 4) % 1) * 1.4);
+      this.hands?.setRightTarget(
+        new THREE.Vector3(this.stirRod.position.x + 0.02, this.stirRod.position.y + 0.14, this.stirRod.position.z + 0.05),
+        new THREE.Euler(-0.4, -0.2, -0.4),
+        'stir_grip'
+      );
     } else if (anim.kind === 'filter') {
-      // Pour into funnel + dripping filtrate into receiving evaporating dish!
       this.pourStream.visible = u < 0.65;
       this.pourStream.position.set(anim.targetPos.x, anim.targetPos.y + 0.28, anim.targetPos.z);
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x + 0.12, anim.targetPos.y + 0.36, anim.targetPos.z + 0.08),
+        new THREE.Euler(-0.2, -0.4, 0.55),
+        'grip_beaker'
+      );
       if (anim.receiverPos && u > 0.2) {
         this.droplets.forEach((d, idx) => {
           const ph = (u * 2.5 + idx * 0.2) % 1;
@@ -327,7 +378,6 @@ export class ActionAnimator {
         });
       }
     } else if (anim.kind === 'add_species') {
-      // Falling droplets / powder grains into vessel + ripple
       this.droplets.forEach((d, idx) => {
         const ph = (u * 2.2 + idx * 0.16) % 1;
         d.visible = true;
@@ -340,9 +390,137 @@ export class ActionAnimator {
       this.rippleRing.visible = true;
       this.rippleRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.08, anim.targetPos.z);
       this.rippleRing.scale.setScalar(0.6 + ((u * 2.5) % 1) * 1.8);
+      const tapShake = Math.sin(u * Math.PI * 6) * 0.015;
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x + 0.08, anim.targetPos.y + 0.33 + tapShake, anim.targetPos.z + 0.07),
+        new THREE.Euler(-0.35, -0.35, 0.65),
+        'pour_powder'
+      );
     } else if (anim.kind === 'push_cart') {
       this.pushArrow.visible = true;
       this.pushArrow.position.set(anim.targetPos.x - 0.28 + u * 0.18, anim.targetPos.y + 0.12, anim.targetPos.z);
+      const thrust = Math.sin(Math.min(1, u * 1.6) * Math.PI) * 0.16;
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x - 0.22 + thrust, anim.targetPos.y + 0.09, anim.targetPos.z + 0.06),
+        new THREE.Euler(-0.15, -Math.PI / 2.2, 0),
+        'push_palm'
+      );
+    } else if (anim.kind === 'insert_battery') {
+      // Right hand brings AA battery from above, presses it into battery holder until click!
+      const pressY = u < 0.6 ? THREE.MathUtils.lerp(0.24, 0.045, smooth(u / 0.6)) : 0.045 + smooth((u - 0.6) / 0.4) * 0.14;
+      const holdingCell = u < 0.62;
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x + 0.02, anim.targetPos.y + pressY + 0.04, anim.targetPos.z + 0.07),
+        new THREE.Euler(-0.55, -0.15, 0),
+        'insert_battery',
+        holdingCell ? 0.8 : 0.1,
+        holdingCell
+      );
+      if (u >= 0.55 && u < 0.92) {
+        this.rippleRing.visible = true;
+        const rip = (u - 0.55) / 0.37;
+        this.rippleRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.04, anim.targetPos.z);
+        this.rippleRing.scale.setScalar(0.5 + rip * 2.4);
+        (this.rippleRing.material as THREE.MeshBasicMaterial).opacity = 1 - rip;
+      }
+    } else if (anim.kind === 'toggle_switch') {
+      // Right index finger reaches down to press knife switch handle!
+      const pressDip = Math.sin(u * Math.PI) * 0.08;
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x + 0.04, anim.targetPos.y + 0.14 - pressDip, anim.targetPos.z + 0.08),
+        new THREE.Euler(-0.62, -0.18, 0),
+        'press_switch'
+      );
+      if (u > 0.35 && u < 0.85) {
+        this.rippleRing.visible = true;
+        const rip = (u - 0.35) / 0.5;
+        this.rippleRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.04, anim.targetPos.z);
+        this.rippleRing.scale.setScalar(0.5 + rip * 2.2);
+        (this.rippleRing.material as THREE.MeshBasicMaterial).opacity = 1 - rip;
+      }
+    } else if (anim.kind === 'measure_temp' && actor) {
+      // Right hand picks up alcohol thermometer, dips bulb vertically into target vessel liquid, holds to read, returns!
+      const hoverPos = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.25, anim.targetPos.z);
+      const dipPos = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.04, anim.targetPos.z);
+      if (u < 0.22) {
+        actor.position.lerpVectors(anim.actorRestPos, hoverPos, smooth(u / 0.22));
+      } else if (u < 0.78) {
+        const sub = (u - 0.22) / 0.56;
+        const depth = sub < 0.2 ? smooth(sub / 0.2) : sub > 0.8 ? 1 - smooth((sub - 0.8) / 0.2) : 1;
+        actor.position.lerpVectors(hoverPos, dipPos, depth);
+        this.suctionRing.visible = true;
+        this.suctionRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.08, anim.targetPos.z);
+        this.suctionRing.scale.setScalar(0.9 + Math.sin(sub * Math.PI * 4) * 0.25);
+      } else {
+        this.suctionRing.visible = false;
+        actor.position.lerpVectors(hoverPos, anim.actorRestPos, smooth((u - 0.78) / 0.22));
+      }
+      this.hands?.setRightTarget(
+        new THREE.Vector3(actor.position.x + 0.025, actor.position.y + 0.24, actor.position.z + 0.06),
+        new THREE.Euler(-0.3, -0.25, -0.25),
+        'hold_thermometer',
+        0.65
+      );
+    } else if (anim.kind === 'use_magnet' && actor) {
+      // Right hand picks up bar magnet and sweeps horizontally across target / compass with pulsing magnetic field rings!
+      const sweepCenter = new THREE.Vector3(anim.targetPos.x, anim.targetPos.y + 0.08, anim.targetPos.z);
+      if (u < 0.2) {
+        actor.position.lerpVectors(anim.actorRestPos, sweepCenter, smooth(u / 0.2));
+      } else if (u < 0.82) {
+        const sub = (u - 0.2) / 0.62;
+        actor.position.set(
+          sweepCenter.x + Math.sin(sub * Math.PI * 2) * 0.14,
+          sweepCenter.y + Math.sin(sub * Math.PI * 4) * 0.015,
+          sweepCenter.z + Math.cos(sub * Math.PI * 2) * 0.05
+        );
+        this.magnetFieldRing.visible = true;
+        this.magnetFieldRing.position.set(actor.position.x, actor.position.y + 0.01, actor.position.z);
+        this.magnetFieldRing.scale.setScalar(0.8 + ((sub * 3) % 1) * 1.4);
+      } else {
+        this.magnetFieldRing.visible = false;
+        actor.position.lerpVectors(sweepCenter, anim.actorRestPos, smooth((u - 0.82) / 0.18));
+      }
+      this.hands?.setRightTarget(
+        new THREE.Vector3(actor.position.x + 0.02, actor.position.y + 0.065, actor.position.z + 0.06),
+        new THREE.Euler(-0.55, -0.15, 0),
+        'hold_magnet'
+      );
+    } else if (anim.kind === 'operate_syringe') {
+      // Two-handed syringe operation: left hand holds barrel steady, right thumb presses/pulls plunger!
+      const pushWave = Math.sin(u * Math.PI * 2) * 0.055;
+      this.hands?.setLeftTarget(
+        new THREE.Vector3(anim.targetPos.x - 0.06, anim.targetPos.y + 0.09, anim.targetPos.z + 0.06),
+        new THREE.Euler(-0.2, 0.55, 0.85)
+      );
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x + 0.02, anim.targetPos.y + 0.22 - Math.abs(pushWave), anim.targetPos.z + 0.06),
+        new THREE.Euler(-0.55, -0.2, -0.2),
+        'operate_syringe',
+        Math.abs(pushWave) * 14
+      );
+    } else if (anim.kind === 'turn_hotplate') {
+      // Right hand pinches & twists the front red temperature dial!
+      const twist = Math.sin(u * Math.PI) * 0.95;
+      this.hands?.setRightTarget(
+        new THREE.Vector3(anim.targetPos.x - 0.02, anim.targetPos.y + 0.055, anim.targetPos.z + 0.16),
+        new THREE.Euler(-0.12, -0.1, -twist),
+        'turn_knob',
+        0.75
+      );
+      this.rippleRing.visible = true;
+      this.rippleRing.position.set(anim.targetPos.x, anim.targetPos.y + 0.11, anim.targetPos.z);
+      this.rippleRing.scale.setScalar(0.8 + ((u * 2.5) % 1) * 1.4);
+    } else if (anim.kind === 'mount' && actor) {
+      // Right hand gently lifts vessel and sets it down onto scale/cart/hotplate!
+      const liftArc = Math.sin(u * Math.PI) * 0.14;
+      const curPos = new THREE.Vector3().lerpVectors(anim.actorRestPos, anim.targetPos, smooth(u));
+      curPos.y += liftArc;
+      actor.position.copy(curPos);
+      this.hands?.setRightTarget(
+        new THREE.Vector3(curPos.x + 0.07, curPos.y + 0.10, curPos.z + 0.07),
+        new THREE.Euler(-0.18, -0.45, -0.85),
+        'grip_beaker'
+      );
     }
 
     if (u >= 1) {

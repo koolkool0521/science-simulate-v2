@@ -1,0 +1,492 @@
+{
+  "version": "1.0.0",
+  "tableTopY": 0,
+  "assets": [
+    {
+      "id": "beaker_50",
+      "name": "비커 (50mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.068,
+      "searchKeywords": ["50ml glass beaker lab"]
+    },
+    {
+      "id": "beaker_100",
+      "name": "비커 (100mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.085,
+      "searchKeywords": ["100ml glass beaker lab"]
+    },
+    {
+      "id": "beaker_250",
+      "name": "비커 (250mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.115,
+      "searchKeywords": ["250ml glass beaker lab"]
+    },
+    {
+      "id": "beaker_500",
+      "name": "비커 (500mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.145,
+      "searchKeywords": ["500ml glass beaker lab"]
+    },
+    {
+      "id": "erlenmeyer_flask",
+      "name": "삼각플라스크 (250mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.14,
+      "searchKeywords": ["erlenmeyer conical flask glass"]
+    },
+    {
+      "id": "test_tube",
+      "name": "시험관",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.15,
+      "searchKeywords": ["glass test tube science"]
+    },
+    {
+      "id": "test_tube_rack",
+      "name": "시험관대 (4구)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.17,
+      "searchKeywords": ["wooden test tube rack lab"]
+    },
+    {
+      "id": "graduated_cylinder",
+      "name": "눈금실린더 (100mL)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.23,
+      "searchKeywords": ["graduated measuring cylinder glass"]
+    },
+    {
+      "id": "glass_rod",
+      "name": "유리막대",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.015,
+      "searchKeywords": ["glass stirring rod lab"]
+    },
+    {
+      "id": "funnel_filter",
+      "name": "깔때기 · 거름종이 스탠드",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.28,
+      "searchKeywords": ["lab funnel filter paper ring stand"]
+    },
+    {
+      "id": "spoon_spatula",
+      "name": "약숟가락",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.025,
+      "searchKeywords": ["lab chemical spatula spoon"]
+    },
+    {
+      "id": "dropper",
+      "name": "스포이트 (점적관)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.17,
+      "searchKeywords": ["glass pipette dropper rubber bulb"]
+    },
+    {
+      "id": "electronic_scale",
+      "name": "전자저울",
+      "domain": "물질",
+      "type": "glb",
+      "filePath": "/models/electronic_scale.glb",
+      "targetHeightM": 0.12,
+      "searchKeywords": ["digital lab scale low poly", "electronic kitchen balance 3d"]
+    },
+    {
+      "id": "alcohol_lamp",
+      "name": "알코올램프",
+      "domain": "물질",
+      "type": "glb",
+      "filePath": "/models/alcohol_lamp.glb",
+      "targetHeightM": 0.15,
+      "searchKeywords": ["alcohol lamp burner chemistry", "spirit burner glass lab"]
+    },
+    {
+      "id": "tripod_gauze",
+      "name": "삼발이 · 쇠그물",
+      "domain": "물질",
+      "type": "glb",
+      "filePath": "/models/tripod_gauze.glb",
+      "targetHeightM": 0.18,
+      "searchKeywords": ["chemistry tripod stand wire gauze", "lab burner tripod"]
+    },
+    {
+      "id": "gas_lighter",
+      "name": "가스 점화기",
+      "domain": "물질",
+      "type": "glb",
+      "filePath": "/models/gas_lighter.glb",
+      "targetHeightM": 0.18,
+      "searchKeywords": ["long kitchen gas lighter igniter", "utility lighter 3d"]
+    },
+    {
+      "id": "safety_goggles",
+      "name": "보안경",
+      "domain": "물질",
+      "type": "glb",
+      "filePath": "/models/safety_goggles.glb",
+      "targetHeightM": 0.08,
+      "searchKeywords": ["chemistry safety goggles transparent", "lab protective glasses 3d"]
+    },
+    {
+      "id": "petri_dish",
+      "name": "페트리 접시",
+      "domain": "생명",
+      "type": "procedural",
+      "targetHeightM": 0.025,
+      "searchKeywords": ["glass petri dish agar"]
+    },
+    {
+      "id": "glass_slide",
+      "name": "받침유리 · 덮개유리",
+      "domain": "생명",
+      "type": "procedural",
+      "targetHeightM": 0.012,
+      "searchKeywords": ["microscope glass slide specimen"]
+    },
+    {
+      "id": "plant_pot_soil",
+      "name": "간이 화분 · 토양 단면",
+      "domain": "생명",
+      "type": "procedural",
+      "targetHeightM": 0.24,
+      "searchKeywords": ["potted plant soil cutaway stylized"]
+    },
+    {
+      "id": "microscope",
+      "name": "광학 현미경",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/microscope.glb",
+      "targetHeightM": 0.35,
+      "interactiveParts": [
+        { "meshKeyword": "head", "name": "접안렌즈 · 경통", "description": "눈을 대고 표본을 확대해 들여다보는 렌즈예요." },
+        { "meshKeyword": "nosepiece", "name": "대물렌즈 · 회전판", "description": "배율(40x, 100x, 400x)을 바꿔 표본을 크게 확대해요." },
+        { "meshKeyword": "stage", "name": "재물대", "description": "관찰할 영구 표본(프레파라트)을 올려놓고 고정하는 판이에요." },
+        { "meshKeyword": "knob", "name": "조동·미동 나사", "description": "재물대 높이를 조절해 상의 초점을 선명하게 맞춰요." }
+      ],
+      "searchKeywords": ["optical compound microscope low poly", "school science microscope 3d"]
+    },
+    {
+      "id": "human_torso",
+      "name": "인체 해부 모형",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/human_torso.glb",
+      "targetHeightM": 0.5,
+      "interactiveParts": [
+        { "meshKeyword": "heart", "name": "심장 (순환기관)", "description": "펌프처럼 규칙적으로 뛰며 혈액을 온몸으로 보내고 받아들여요." },
+        { "meshKeyword": "lung", "name": "폐 (호흡기관)", "description": "숨을 들이마실 때 산소를 받아들이고 내쉴 때 이산화탄소를 내보내요." },
+        { "meshKeyword": "stomach", "name": "위 (소화기관)", "description": "식도로 내려온 음식물을 위액과 섞고 꿈틀운동으로 잘게 부숴요." },
+        { "meshKeyword": "liver", "name": "간 (소화 보조기관)", "description": "지방 소화를 돕는 쓸개즙을 만들고 영양소를 저장해요." },
+        { "meshKeyword": "intestine", "name": "작은창자 · 큰창자", "description": "작은창자에서 영양소를 흡수하고 큰창자에서 수분을 흡수해요." },
+        { "meshKeyword": "kidney", "name": "콩팥 (배설기관)", "description": "혈액 속 노폐물을 걸러 오줌을 만들어요." }
+      ],
+      "searchKeywords": ["human anatomy torso organs model", "anatomical torso heart lungs stomach 3d"]
+    },
+    {
+      "id": "human_skeleton",
+      "name": "인체 골격 모형",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/human_skeleton.glb",
+      "targetHeightM": 0.55,
+      "interactiveParts": [
+        { "meshKeyword": "skull", "name": "머리뼈 (두개골)", "description": "단단한 뼈로 중요한 뇌를 안전하게 보호해요." },
+        { "meshKeyword": "rib", "name": "갈비뼈 (흉곽)", "description": "심장과 폐를 둘러싸서 외부 충격으로부터 지켜 줘요." },
+        { "meshKeyword": "spine", "name": "척추뼈", "description": "몸의 중심을 똑바로 세워 주고 척수를 보호해요." }
+      ],
+      "searchKeywords": ["classroom anatomy skeleton stand 3d", "human skeleton model low poly"]
+    },
+    {
+      "id": "flower_anatomy",
+      "name": "꽃 구조 모형",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/flower_anatomy.glb",
+      "targetHeightM": 0.25,
+      "interactiveParts": [
+        { "meshKeyword": "petal", "name": "꽃잎", "description": "화려한 색과 향기로 곤충을 불러 모아 꽃가루받이를 도와요." },
+        { "meshKeyword": "stamen", "name": "수술", "description": "꽃밥에서 꽃가루를 만들어 내는 부분이에요." },
+        { "meshKeyword": "pistil", "name": "암술", "description": "꽃가루를 받아 씨방에서 씨앗을 만들어요." }
+      ],
+      "searchKeywords": ["flower anatomy cutaway model 3d", "botany flower parts diagram 3d"]
+    },
+    {
+      "id": "plant_cell",
+      "name": "식물 세포 모형",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/plant_cell.glb",
+      "targetHeightM": 0.22,
+      "interactiveParts": [
+        { "meshKeyword": "wall", "name": "세포벽", "description": "식물 세포의 바깥을 단단하게 감싸 모양을 유지해요." },
+        { "meshKeyword": "nucleus", "name": "핵", "description": "세포의 생명 활동을 조절하는 중심 기관이에요." },
+        { "meshKeyword": "chloroplast", "name": "엽록체", "description": "빛 에너지를 이용해 광합성으로 양분을 만들어요." }
+      ],
+      "searchKeywords": ["plant cell cutaway biology model 3d", "chloroplast nucleus cell model"]
+    },
+    {
+      "id": "magnifying_glass",
+      "name": "돋보기",
+      "domain": "생명",
+      "type": "glb",
+      "filePath": "/models/magnifying_glass.glb",
+      "targetHeightM": 0.18,
+      "searchKeywords": ["magnifying glass hand lens low poly", "cartoon magnifying glass 3d"]
+    },
+    {
+      "id": "bar_magnet",
+      "name": "막대자석 (N·S극)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.025,
+      "searchKeywords": ["bar magnet red blue north south"]
+    },
+    {
+      "id": "horseshoe_magnet",
+      "name": "U자형 자석",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.095,
+      "searchKeywords": ["horseshoe u magnet red blue"]
+    },
+    {
+      "id": "spring_scale",
+      "name": "용수철저울",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.26,
+      "searchKeywords": ["spring scale dynamometer newton"]
+    },
+    {
+      "id": "stand_weights",
+      "name": "추 · 스탠드 세트",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.3,
+      "searchKeywords": ["lab weight hook stand physics"]
+    },
+    {
+      "id": "pulley_lever",
+      "name": "도르래 · 지레 장치",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.28,
+      "searchKeywords": ["physics pulley lever simple machine"]
+    },
+    {
+      "id": "wire_connector",
+      "name": "집게 달린 전선",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.04,
+      "searchKeywords": ["alligator clip wire physics circuit"]
+    },
+    {
+      "id": "thermometer",
+      "name": "알코올 온도계 (실시간)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.24,
+      "searchKeywords": ["alcohol lab thermometer glass"]
+    },
+    {
+      "id": "prism",
+      "name": "삼각 프리즘",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.075,
+      "searchKeywords": ["optical glass triangular prism"]
+    },
+    {
+      "id": "convex_lens",
+      "name": "볼록렌즈 (스탠드)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.14,
+      "searchKeywords": ["convex optical lens holder stand"]
+    },
+    {
+      "id": "mirror",
+      "name": "평면거울 (받침대)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.14,
+      "searchKeywords": ["physics flat mirror stand optics"]
+    },
+    {
+      "id": "battery_holder",
+      "name": "전지 · 전지 끼우개",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/battery_holder.glb",
+      "targetHeightM": 0.08,
+      "searchKeywords": ["aa battery holder physics circuit", "dry cell battery holder 3d"]
+    },
+    {
+      "id": "bulb_socket",
+      "name": "꼬마전구 · 소켓",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/bulb_socket.glb",
+      "targetHeightM": 0.1,
+      "searchKeywords": ["mini light bulb socket holder", "physics bulb lamp base 3d"]
+    },
+    {
+      "id": "circuit_switch",
+      "name": "칼 스위치",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/circuit_switch.glb",
+      "targetHeightM": 0.06,
+      "searchKeywords": ["physics knife switch single pole", "school circuit switch 3d"]
+    },
+    {
+      "id": "electric_motor",
+      "name": "전동기 · 전자석",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/electric_motor.glb",
+      "targetHeightM": 0.12,
+      "searchKeywords": ["small dc electric motor copper coil", "electromagnet school kit 3d"]
+    },
+    {
+      "id": "flashlight",
+      "name": "손전등",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/flashlight.glb",
+      "targetHeightM": 0.18,
+      "searchKeywords": ["hand flashlight torch low poly", "cartoon flashlight 3d"]
+    },
+    {
+      "id": "lab_cart",
+      "name": "실험 수레",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/lab_cart.glb",
+      "targetHeightM": 0.15,
+      "searchKeywords": ["physics dynamics cart trolley", "science lab toy car track 3d"]
+    },
+    {
+      "id": "balance_scale",
+      "name": "윗접시저울",
+      "domain": "에너지·물리",
+      "type": "glb",
+      "filePath": "/models/balance_scale.glb",
+      "targetHeightM": 0.25,
+      "searchKeywords": ["double pan balance scale chemistry", "two pan mechanical balance 3d"]
+    },
+    {
+      "id": "solar_earth_moon",
+      "name": "태양 · 지구 · 달 모형",
+      "domain": "지구와 우주",
+      "type": "procedural",
+      "targetHeightM": 0.24,
+      "searchKeywords": ["sun earth moon orrery model"]
+    },
+    {
+      "id": "strata_block",
+      "name": "지층 단면 모형",
+      "domain": "지구와 우주",
+      "type": "procedural",
+      "targetHeightM": 0.14,
+      "searchKeywords": ["geological rock strata layers cutaway"]
+    },
+    {
+      "id": "sun_altitude_dome",
+      "name": "태양 고도 돔 · 그림자 막대",
+      "domain": "지구와 우주",
+      "type": "procedural",
+      "targetHeightM": 0.16,
+      "searchKeywords": ["transparent hemisphere sun path dome"]
+    },
+    {
+      "id": "wind_arrow_system",
+      "name": "바람 흐름 · 해륙풍 모형",
+      "domain": "지구와 우주",
+      "type": "procedural",
+      "targetHeightM": 0.2,
+      "searchKeywords": ["wind airflow arrow diagram 3d"]
+    },
+    {
+      "id": "globe",
+      "name": "지구본",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/globe.glb",
+      "targetHeightM": 0.32,
+      "searchKeywords": ["classroom earth globe stand low poly", "world globe wooden base 3d"]
+    },
+    {
+      "id": "volcano_model",
+      "name": "화산 분출 모형",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/volcano_model.glb",
+      "targetHeightM": 0.28,
+      "searchKeywords": ["volcano diorama cutaway lava", "school science volcano model 3d"]
+    },
+    {
+      "id": "rock_specimens",
+      "name": "암석 표본 세트",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/rock_specimens.glb",
+      "targetHeightM": 0.1,
+      "searchKeywords": ["geology mineral rock specimen box", "igneous sedimentary rock samples 3d"]
+    },
+    {
+      "id": "fossil_sample",
+      "name": "화석 표본 (암모나이트)",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/fossil_sample.glb",
+      "targetHeightM": 0.12,
+      "searchKeywords": ["ammonite trilobite fossil rock", "dinosaur fossil stone specimen 3d"]
+    },
+    {
+      "id": "telescope",
+      "name": "천체망원경",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/telescope.glb",
+      "targetHeightM": 0.45,
+      "searchKeywords": ["refractor astronomy telescope tripod", "school telescope low poly 3d"]
+    },
+    {
+      "id": "compass",
+      "name": "나침반",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/compass.glb",
+      "targetHeightM": 0.05,
+      "searchKeywords": ["magnetic pocket compass low poly", "school science compass 3d"]
+    },
+    {
+      "id": "weather_vane",
+      "name": "풍향계 · 우량계",
+      "domain": "지구와 우주",
+      "type": "glb",
+      "filePath": "/models/weather_vane.glb",
+      "targetHeightM": 0.3,
+      "searchKeywords": ["anemometer weather vane station", "school meteorology wind vane 3d"]
+    }
+  ]
+}

@@ -314,6 +314,156 @@ export const SPECIES_CATALOG: Record<string, SpeciesCatalogEntry> = {
     solubleInWater: true,
     acidBaseClass: 'base',
     realSampleCaveat: '안전 교육용 가상 시료입니다. 산성 용액과 섞이면 유독가스가 발생하므로 절대 혼합하면 안 됩니다.'
+  },
+  LEMON_JUICE: {
+    id: 'LEMON_JUICE',
+    studentNameKo: '레몬즙',
+    teacherFormula: '시트르산 포함 천연 복합 시료',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.03,
+    solubleInWater: true,
+    acidBaseClass: 'acid'
+  },
+  SODA_WATER: {
+    id: 'SODA_WATER',
+    studentNameKo: '사이다 (탄산수)',
+    teacherFormula: 'CO₂ 용존 약산성 음료',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.01,
+    solubleInWater: true,
+    acidBaseClass: 'acid'
+  },
+  ORANGE_JUICE: {
+    id: 'ORANGE_JUICE',
+    studentNameKo: '오렌지 주스',
+    teacherFormula: '유기산 포함 음료 시료',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.04,
+    solubleInWater: true,
+    acidBaseClass: 'acid'
+  },
+  HCL_DIL: {
+    id: 'HCL_DIL',
+    studentNameKo: '묽은 염산',
+    teacherFormula: 'HCl(aq) 묽은 용액',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.02,
+    solubleInWater: true,
+    acidBaseClass: 'acid'
+  },
+  CITRIC_ACID: {
+    id: 'CITRIC_ACID',
+    studentNameKo: '시트르산 가루',
+    teacherFormula: 'C₆H₈O₇',
+    molarMass_g_mol: 192.12,
+    defaultPhase: 'solid',
+    density_g_mL: 1.66,
+    solubleInWater: true,
+    acidBaseClass: 'acid'
+  },
+  GLASS_CLEANER: {
+    id: 'GLASS_CLEANER',
+    studentNameKo: '유리 세정제',
+    teacherFormula: '약염기성 세정액 복합 시료',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.0,
+    solubleInWater: true,
+    acidBaseClass: 'base'
+  },
+  BAKING_SODA_SOL: {
+    id: 'BAKING_SODA_SOL',
+    studentNameKo: '베이킹소다 수용액',
+    teacherFormula: 'NaHCO₃(aq) 복합 시료',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.03,
+    solubleInWater: true,
+    acidBaseClass: 'base'
+  },
+  NAOH_DIL: {
+    id: 'NAOH_DIL',
+    studentNameKo: '묽은 수산화나트륨',
+    teacherFormula: 'NaOH(aq) 묽은 용액',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.04,
+    solubleInWater: true,
+    acidBaseClass: 'base'
+  },
+  PHENOLPHTHALEIN: {
+    id: 'PHENOLPHTHALEIN',
+    studentNameKo: '페놀프탈레인 용액',
+    teacherFormula: 'C₂₀H₁₄O₄ 지시약',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 0.95,
+    solubleInWater: true,
+    acidBaseClass: 'indicator'
+  },
+  BTB_IND: {
+    id: 'BTB_IND',
+    studentNameKo: 'BTB 용액',
+    teacherFormula: 'Bromothymol Blue 지시약',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.0,
+    solubleInWater: true,
+    acidBaseClass: 'indicator'
+  },
+  LITMUS_IND: {
+    id: 'LITMUS_IND',
+    studentNameKo: '리트머스 지시약',
+    teacherFormula: 'Litmus 지시약 용액',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.0,
+    solubleInWater: true,
+    acidBaseClass: 'indicator'
+  },
+  ETHANOL: {
+    id: 'ETHANOL',
+    studentNameKo: '에탄올 (알코올)',
+    teacherFormula: 'C₂H₅OH',
+    molarMass_g_mol: 46.07,
+    defaultPhase: 'liquid',
+    density_g_mL: 0.79,
+    solubleInWater: true,
+    acidBaseClass: 'neutral'
+  },
+  H2O2_DIL: {
+    id: 'H2O2_DIL',
+    studentNameKo: '묽은 과산화수소수',
+    teacherFormula: 'H₂O₂(aq) 3% 용액',
+    molarMass_g_mol: null,
+    defaultPhase: 'liquid',
+    density_g_mL: 1.01,
+    solubleInWater: true,
+    acidBaseClass: 'neutral'
+  },
+  MNO2: {
+    id: 'MNO2',
+    studentNameKo: '이산화 망간 가루',
+    teacherFormula: 'MnO₂ 촉매',
+    molarMass_g_mol: 86.94,
+    defaultPhase: 'solid',
+    density_g_mL: 5.03,
+    solubleInWater: false,
+    acidBaseClass: 'neutral'
+  },
+  FE_POWDER: {
+    id: 'FE_POWDER',
+    studentNameKo: '철가루',
+    teacherFormula: 'Fe (자성 분말)',
+    molarMass_g_mol: 55.85,
+    defaultPhase: 'solid',
+    density_g_mL: 7.87,
+    solubleInWater: false,
+    acidBaseClass: 'neutral'
   }
 };
 
@@ -601,11 +751,12 @@ export function resolveDissolutionEquilibrium(contents: SpeciesEntry[], temp_K: 
  * - Real sample caveat included ("실제 색은 농도에 따라 다름").
  */
 export function evaluateIndicatorColor(contents: SpeciesEntry[]): IndicatorColorResult {
-  const indMass = contents
-    .filter((c) => c.speciesId === 'RED_CABBAGE_IND')
-    .reduce((s, c) => s + c.mass_g, 0);
+  const cabbageMass = contents.filter((c) => c.speciesId === 'RED_CABBAGE_IND').reduce((s, c) => s + c.mass_g, 0);
+  const phenMass = contents.filter((c) => c.speciesId === 'PHENOLPHTHALEIN').reduce((s, c) => s + c.mass_g, 0);
+  const btbMass = contents.filter((c) => c.speciesId === 'BTB_IND').reduce((s, c) => s + c.mass_g, 0);
+  const litmusMass = contents.filter((c) => c.speciesId === 'LITMUS_IND').reduce((s, c) => s + c.mass_g, 0);
 
-  if (indMass <= 1e-9) {
+  if (cabbageMass <= 1e-9 && phenMass <= 1e-9 && btbMass <= 1e-9 && litmusMass <= 1e-9) {
     return {
       family: 'none',
       labelKo: '지시약 미투입(변화 없음)',
@@ -615,16 +766,111 @@ export function evaluateIndicatorColor(contents: SpeciesEntry[]): IndicatorColor
     };
   }
 
-  // Compute acid & base contributions.
-  // Note: virtual vinegar & virtual soap have intentionally DIFFERENT strengths (1.0 vs 0.65 per g)
-  // so equal volumes do NOT magically cancel to neutral (A_Lab.md 6-1-03 rule!).
-  const vinegar_g = contents.filter((c) => c.speciesId === 'VINEGAR_SIM').reduce((s, c) => s + c.mass_g, 0);
-  const soap_g = contents.filter((c) => c.speciesId === 'SOAP_SIM').reduce((s, c) => s + c.mass_g, 0);
+  // Compute acid & base contributions (preserving unequal acid/base strengths: 1.0 vs 0.65 per g!)
+  const sumMass = (id: string) => contents.filter((c) => c.speciesId === id).reduce((s, c) => s + c.mass_g, 0);
+  const vinegar_g = sumMass('VINEGAR_SIM');
+  const soap_g = sumMass('SOAP_SIM');
   const acetic_mmol = contents.filter((c) => c.speciesId === 'C2H4O2').reduce((s, c) => s + c.mmol, 0);
   const bicarb_mmol = contents.filter((c) => c.speciesId === 'NaHCO3').reduce((s, c) => s + c.mmol, 0);
 
-  const acidStrength = vinegar_g * 1.0 + acetic_mmol * 4.0;
-  const baseStrength = soap_g * 0.65 + bicarb_mmol * 3.0;
+  const acidStrength =
+    vinegar_g * 1.0 +
+    sumMass('LEMON_JUICE') * 1.1 +
+    sumMass('SODA_WATER') * 0.55 +
+    sumMass('ORANGE_JUICE') * 0.7 +
+    sumMass('HCL_DIL') * 1.6 +
+    sumMass('CITRIC_ACID') * 1.8 +
+    acetic_mmol * 4.0;
+  const baseStrength =
+    soap_g * 0.65 +
+    sumMass('GLASS_CLEANER') * 0.95 +
+    sumMass('BAKING_SODA_SOL') * 0.75 +
+    sumMass('LIMEWATER') * 1.05 +
+    sumMass('NAOH_DIL') * 1.6 +
+    sumMass('BLEACH_SIM') * 1.1 +
+    bicarb_mmol * 3.0;
+
+  const net = acidStrength - baseStrength;
+  const total = acidStrength + baseStrength;
+  const ratio = total <= 1e-6 ? 0 : net / total;
+
+  // Phenolphthalein only (magenta in base, colorless in acid/neutral)
+  if (cabbageMass <= 1e-9 && phenMass > 1e-9) {
+    if (ratio < -0.18) {
+      return {
+        family: 'base_teal',
+        labelKo: '진한 붉은색 (페놀프탈레인 · 염기성)',
+        pattern: 'crosshatch',
+        hex: '#e6197b',
+        caveat: '페놀프탈레인 용액은 염기성 용액에서만 진한 붉은색(자홍색)으로 변합니다.'
+      };
+    }
+    return {
+      family: ratio > 0.18 ? 'acid_red' : 'neutral_purple',
+      labelKo: '무색 투명 (페놀프탈레인 · 산성 또는 중성)',
+      pattern: 'none',
+      hex: '#e6f4f8',
+      caveat: '페놀프탈레인 용액은 산성과 중성 용액에서는 색이 변하지 않고 무색입니다.'
+    };
+  }
+
+  // BTB indicator (yellow in acid, green in neutral, blue in base)
+  if (cabbageMass <= 1e-9 && btbMass > 1e-9) {
+    if (ratio > 0.18) {
+      return {
+        family: 'acid_red',
+        labelKo: '노란색 (BTB · 산성)',
+        pattern: 'diagonal-stripe',
+        hex: '#f5c400',
+        caveat: 'BTB 용액은 산성 용액에서 노란색으로 변합니다.'
+      };
+    }
+    if (ratio < -0.18) {
+      return {
+        family: 'base_teal',
+        labelKo: '파란색 (BTB · 염기성)',
+        pattern: 'crosshatch',
+        hex: '#1c7ed6',
+        caveat: 'BTB 용액은 염기성 용액에서 파란색으로 변합니다.'
+      };
+    }
+    return {
+      family: 'neutral_purple',
+      labelKo: '초록색 (BTB · 중성)',
+      pattern: 'dots',
+      hex: '#2f9e44',
+      caveat: 'BTB 용액은 중성 용액에서 초록색을 띱니다.'
+    };
+  }
+
+  // Litmus indicator (red in acid, blue in base, violet in neutral)
+  if (cabbageMass <= 1e-9 && litmusMass > 1e-9) {
+    if (ratio > 0.18) {
+      return {
+        family: 'acid_red',
+        labelKo: '붉은색 (리트머스 · 산성)',
+        pattern: 'diagonal-stripe',
+        hex: '#e03131',
+        caveat: '리트머스 지시약은 산성 용액에서 붉은색으로 변합니다.'
+      };
+    }
+    if (ratio < -0.18) {
+      return {
+        family: 'base_teal',
+        labelKo: '푸른색 (리트머스 · 염기성)',
+        pattern: 'crosshatch',
+        hex: '#228be6',
+        caveat: '리트머스 지시약은 염기성 용액에서 푸른색으로 변합니다.'
+      };
+    }
+    return {
+      family: 'neutral_purple',
+      labelKo: '보라색 (리트머스 · 중성)',
+      pattern: 'dots',
+      hex: '#7048e8',
+      caveat: '리트머스 지시약은 중성 용액에서 보라색을 유지합니다.'
+    };
+  }
 
   if (acidStrength <= 1e-6 && baseStrength <= 1e-6) {
     return {
@@ -635,10 +881,6 @@ export function evaluateIndicatorColor(contents: SpeciesEntry[]): IndicatorColor
       caveat: '자주색 양배추 지시약의 기본 보라색입니다. 실제 색은 농도에 따라 다릅니다.'
     };
   }
-
-  const net = acidStrength - baseStrength;
-  const total = acidStrength + baseStrength;
-  const ratio = net / Math.max(total, 1e-6);
 
   if (ratio > 0.18) {
     return {
@@ -707,7 +949,10 @@ export function evaluateExtendedReactionsAndHazards(
 ): ExtendedReactionAssessment {
   const hasBleach = contents.some((c) => c.speciesId === 'BLEACH_SIM' && c.mass_g > 0.1);
   const hasAcid = contents.some(
-    (c) => (c.speciesId === 'VINEGAR_SIM' && c.mass_g > 0.1) || (c.speciesId === 'C2H4O2' && c.mmol > 0.05)
+    (c) =>
+      (['VINEGAR_SIM', 'LEMON_JUICE', 'HCL_DIL', 'CITRIC_ACID', 'SODA_WATER', 'ORANGE_JUICE'].includes(c.speciesId) &&
+        c.mass_g > 0.1) ||
+      (c.speciesId === 'C2H4O2' && c.mmol > 0.05)
   );
   if (hasBleach && hasAcid) {
     return {
@@ -715,6 +960,17 @@ export function evaluateExtendedReactionsAndHazards(
       chemicalVisual: 'toxic_gas_hazard',
       reactionNoteKo: '위험 차단: 염소계 표백제와 산성 용액 혼합으로 유독가스 발생 위험이 감지되었습니다!',
       neutralizationDeltaK: 0
+    };
+  }
+
+  const hasH2O2 = contents.some((c) => c.speciesId === 'H2O2_DIL' && c.mass_g > 0.1);
+  const hasMnO2 = contents.some((c) => c.speciesId === 'MNO2' && c.mass_g > 0.05);
+  if (hasH2O2 && hasMnO2) {
+    return {
+      hazardCode: null,
+      chemicalVisual: 'none',
+      reactionNoteKo: '산소 발생 반응: 묽은 과산화수소수가 이산화 망간과 만나 산소 기체(O₂) 거품이 활발히 발생합니다!',
+      neutralizationDeltaK: 0.6
     };
   }
 

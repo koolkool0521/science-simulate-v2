@@ -4,6 +4,7 @@ import type { ApparatusType } from '../core/types.ts';
 export type WebStationKind =
   | 'chalkboard'
   | 'cabinet'
+  | 'reagent_cabinet'
   | 'workbench'
   | 'cart_track'
   | 'observation_desk'
@@ -279,6 +280,16 @@ export class KidScientistAdventure {
         colorHex: 0x2589ff,
         signBg: '#196bd4',
         signY: 1.65
+      },
+      {
+        kind: 'reagent_cabinet',
+        titleKo: '시약함 (약품 보관함)',
+        promptKo: '🧪 시약함에서 산성·염기성·지시약·가루 꺼내기!',
+        pos: new THREE.Vector3(-2.65, this.floorY, -0.35),
+        radius: 1.25,
+        colorHex: 0xae3ec9,
+        signBg: '#9c36b5',
+        signY: 1.72
       },
       {
         kind: 'workbench',

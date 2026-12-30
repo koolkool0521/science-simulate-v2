@@ -88,6 +88,12 @@ export interface LabObjectMeta {
   circuitClosed?: boolean;
   brightness?: number; // 0..1
   polarity?: 1 | -1;
+  batteryInserted?: boolean;
+  // Magnet & Compass
+  magnetActive?: boolean;
+  compassHeading_deg?: number;
+  // Reagent Locker custom bottle color
+  reagentColorHex?: string;
   // Gas / Syringe / Collector
   isSealed?: boolean;
   isRigid?: boolean;
@@ -204,6 +210,7 @@ export type CommandAction =
   | 'swap_mystery_labels'
   | 'dismiss_failure'
   | 'switch_task'
+  | 'reset_bench_for_task'
   | 'set_mode'
   | 'record_observation'
   | 'reset_room';
