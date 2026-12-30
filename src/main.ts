@@ -496,6 +496,11 @@ const hud = new HudController(appRoot, {
       sceneD?.selectAnatomyOrgan(organId);
       refreshAll(false);
     },
+    onResetAnatomyZoom: () => {
+      sceneD?.resetAnatomyZoom();
+      refreshAll(false);
+    },
+    isOrganZoomed: () => sceneD?.isAnatomyOrganZoomed() ?? false,
     getBotanyInfo: () => sceneD?.getBotanyInfo() ?? null,
     onSetBotanySpecies: (species) => {
       sceneD?.setBotanySpecies(species);

@@ -174,6 +174,11 @@ export class EarthSceneManager {
     this.strataBoxGroup.position.set(1.35, 0.0, 0);
     this.terrainGroup.add(this.strataBoxGroup);
 
+    // Add CC0 Quaternius cartoon oak & pine trees along the upper terrain ridge!
+    this.placeCartoonEarthProp('/models/earth/tree_oak.glb', this.terrainGroup, new THREE.Vector3(-1.18, 0.25, -0.52), 0.45);
+    this.placeCartoonEarthProp('/models/earth/tree_pine.glb', this.terrainGroup, new THREE.Vector3(-1.25, 0.24, 0.48), 0.52);
+    this.placeCartoonEarthProp('/models/earth/bush_cartoon.glb', this.terrainGroup, new THREE.Vector3(-0.92, 0.2, 0.55), 0.16);
+
     // Clam shell fossil mold indicator
     this.fossilShellMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 16, 12),
@@ -230,6 +235,46 @@ export class EarthSceneManager {
       this.gasGroup.add(g);
     }
     this.volcanoGroup.add(this.gasGroup);
+    // Surround volcano foothill with CC0 cartoon trees & bushes for lively diorama scale
+    this.placeCartoonEarthProp('/models/earth/tree_pine.glb', this.volcanoGroup, new THREE.Vector3(-1.12, 0.0, 0.72), 0.44);
+    this.placeCartoonEarthProp('/models/earth/tree_oak.glb', this.volcanoGroup, new THREE.Vector3(1.18, 0.0, 0.65), 0.42);
+    this.placeCartoonEarthProp('/models/earth/bush_cartoon.glb', this.volcanoGroup, new THREE.Vector3(-0.92, 0.0, -0.82), 0.18);
+  }
+
+  private placeCartoonEarthProp(url: string, parent: THREE.Group, pos: THREE.Vector3, targetH: number, tintHex?: string): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      url,
+      (gltf) => {
+        const m = gltf.scene;
+        m.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(m);
+        const sz = new THREE.Vector3();
+        box.getSize(sz);
+        const sc = targetH / Math.max(0.05, sz.y);
+        m.scale.setScalar(sc);
+        m.updateMatrixWorld(true);
+        const sb = new THREE.Box3().setFromObject(m);
+        const c = new THREE.Vector3();
+        sb.getCenter(c);
+        m.position.set(pos.x - c.x, pos.y - sb.min.y, pos.z - c.z);
+        m.traverse((ch) => {
+          const mesh = ch as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            if (tintHex && mesh.material) {
+              const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material).clone() as THREE.MeshStandardMaterial;
+              if (mat.color) mat.color.lerp(new THREE.Color(tintHex), 0.65);
+              mesh.material = mat;
+            }
+          }
+        });
+        parent.add(m);
+      },
+      undefined,
+      () => {}
+    );
   }
 
   private buildRockLab(): void {
@@ -253,17 +298,17 @@ export class EarthSceneManager {
       const row = Math.floor(idx / 3);
       const x = (col - 1) * 0.92;
       const z = (row - 0.5) * 0.62;
-      const geo = new THREE.DodecahedronGeometry(0.18, spec.grainSize_mm > 2 ? 0 : 1);
-      const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(spec.colorHex),
-        roughness: spec.grainSize_mm < 0.1 ? 0.45 : 0.92,
-        flatShading: spec.grainSize_mm >= 0.8
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, 0.22, z);
-      mesh.castShadow = true;
-      this.rockGroup.add(mesh);
-      this.rockMeshes.push(mesh);
+      const rockUrl = `/models/earth/rock_${(idx % 3) + 1}.glb`;
+      this.placeCartoonEarthProp(rockUrl, this.rockGroup, new THREE.Vector3(x, 0.0, z), 0.32, spec.colorHex);
+
+      // Subtle display plaque under each cartoon rock specimen
+      const plaque = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.015, 0.38),
+        new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.55 })
+      );
+      plaque.position.set(x, 0.008, z);
+      plaque.receiveShadow = true;
+      this.rockGroup.add(plaque);
     });
   }
 
@@ -317,6 +362,9 @@ export class EarthSceneManager {
       this.cloudGroup.add(c);
     }
     this.coastGroup.add(this.cloudGroup);
+    // Add charming coastal village house & cartoon trees on the high shore!
+    this.placeCartoonEarthProp('/models/earth/coast_house.glb', this.coastGroup, new THREE.Vector3(-1.12, 0.24, -0.35), 0.52);
+    this.placeCartoonEarthProp('/models/earth/tree_oak.glb', this.coastGroup, new THREE.Vector3(-1.24, 0.25, 0.35), 0.48);
   }
 
   private buildClassroom(): void {

@@ -29,6 +29,8 @@ export interface LivingAnatomyUiActions {
   onDigestiveTrace: () => void;
   onNerveReflex: () => void;
   onSelectOrgan: (organId: string) => void;
+  onResetAnatomyZoom?: () => void;
+  isOrganZoomed?: () => boolean;
   getBotanyInfo?: () => BotanyUiInfo | null;
   onSetBotanySpecies?: (species: BotanySpeciesId) => void;
   onWaterBotany?: () => void;
@@ -383,10 +385,15 @@ export function renderLifeRightPanel(
           ${Object.values(ORGAN_CURRICULUM_CARDS)
             .map(
               (c) =>
-                `<button class="btn sm ${organCard.id === c.id ? 'active' : ''}" data-organ-pick="${c.id}" style="min-height:34px;font-size:12px">${c.nameKo.split(' ')[0]}</button>`
+                `<button class="btn sm ${organCard.id === c.id ? 'active' : ''}" data-organ-pick="${c.id}" style="min-height:34px;font-size:12px">🔍 ${c.nameKo.split(' ')[0]}</button>`
             )
             .join('')}
         </div>
+        ${
+          anatomy?.isOrganZoomed?.()
+            ? `<button class="btn sm primary" id="btn-anat-zoom-out" style="width:100%;margin-top:6px">🔙 전체 인체 보기로 돌아가기</button>`
+            : '<small style="display:block;margin-top:4px;color:#b71c1c;font-weight:700">👆 3D 장기나 위 버튼을 클릭하면 해당 장기로 자동 확대됩니다!</small>'
+        }
         <div class="notice" style="margin-top:6px;background:#ffffff">
           <b>${organCard.nameKo}</b> <small>(${organCard.gradeTag} · ${organCard.systemKo})</small>
           <div style="margin-top:4px">${organCard.summaryKo}</div>
@@ -461,5 +468,8 @@ export function renderLifeRightPanel(
       const oid = b.getAttribute('data-organ-pick');
       if (oid) anatomy?.onSelectOrgan(oid);
     });
+  });
+  container.querySelector('#btn-anat-zoom-out')?.addEventListener('click', () => {
+    anatomy?.onResetAnatomyZoom?.();
   });
 }

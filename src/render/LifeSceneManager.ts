@@ -16,7 +16,8 @@ import {
   type AnatomyLayerKey,
   type AnatomyTelemetry,
   LivingHumanAnatomy,
-  type MuscleCommand
+  type MuscleCommand,
+  ORGAN_CURRICULUM_CARDS
 } from './LivingHumanAnatomy.ts';
 
 export type BotanySpeciesId = 'flower' | 'tomato' | 'carrot' | 'corn';
@@ -154,8 +155,20 @@ export class LifeSceneManager {
     wateringActive: false
   };
 
-  // Eco turntable
+  // Eco turntable (Cartoon GLB animals + 3D Butterfly Metamorphosis Stage!)
   private ecoTurnGroup = new THREE.Group();
+  private butterflyStageMount = new THREE.Group();
+  private lastButterflyStage = -1;
+  private ecoCalloutObj: CSS2DObject | null = null;
+
+  // Smooth Anatomy Organ Close-Up Camera Transition
+  private organZoomAnim: {
+    targetPos: THREE.Vector3;
+    targetLook: THREE.Vector3;
+    active: boolean;
+  } | null = null;
+  private anatomyOrganCalloutObj: CSS2DObject | null = null;
+  private isOrganZoomed = false;
 
   // Microscope eyepiece display
   private eyepieceScreen!: THREE.Mesh;
@@ -259,6 +272,25 @@ export class LifeSceneManager {
         return;
       }
 
+      if (this.ecoGroup.visible) {
+        const eHits = this.raycaster.intersectObject(this.ecoGroup, true);
+        for (const h of eHits) {
+          let cur: THREE.Object3D | null = h.object;
+          while (cur && cur !== this.ecoGroup) {
+            if (cur.userData?.ecoTitle) {
+              this.showEcoCallout(
+                cur.userData.ecoTitle as string,
+                cur.userData.ecoDesc as string,
+                h.point
+              );
+              return;
+            }
+            cur = cur.parent;
+          }
+        }
+        return;
+      }
+
       if (!this.anatomyGroup.visible || !this.livingAnatomy) return;
       const hits = this.raycaster.intersectObject(this.livingAnatomy.root, true);
       for (const h of hits) {
@@ -266,7 +298,7 @@ export class LifeSceneManager {
         while (cur) {
           if (cur.userData?.organId) {
             const oid = cur.userData.organId as string;
-            this.livingAnatomy.setSelectedOrgan(oid);
+            this.selectAnatomyOrgan(oid);
             this.onOrganClicked?.(oid);
             return;
           }
@@ -284,6 +316,20 @@ export class LifeSceneManager {
       }
       if (this.plantGroup.visible) {
         this.updateBotanyAnimations(dt, elapsed);
+      }
+      if (this.ecoGroup.visible && this.butterflyStageMount.children.length > 0) {
+        // Gentle wing flutter / hover on adult butterfly stage
+        this.butterflyStageMount.position.y = 0.08 + (this.lastButterflyStage === 3 ? Math.sin(elapsed * 7) * 0.025 : 0);
+      }
+      if (this.organZoomAnim?.active) {
+        this.camera.position.lerp(this.organZoomAnim.targetPos, Math.min(1, dt * 6.5));
+        this.controls.target.lerp(this.organZoomAnim.targetLook, Math.min(1, dt * 7.0));
+        if (
+          this.camera.position.distanceTo(this.organZoomAnim.targetPos) < 0.015 &&
+          this.controls.target.distanceTo(this.organZoomAnim.targetLook) < 0.015
+        ) {
+          this.organZoomAnim.active = false;
+        }
       }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
@@ -603,30 +649,186 @@ export class LifeSceneManager {
   }
 
   private buildEcoStation(): void {
+    // Stylized wooden botanical/zoological specimen turntable!
     const tray = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 0.78, 0.05, 32),
-      new THREE.MeshStandardMaterial({ color: 0xd7ccc8, roughness: 0.7 })
+      new THREE.CylinderGeometry(0.86, 0.90, 0.055, 36),
+      new THREE.MeshPhysicalMaterial({ color: 0xe6d2b5, roughness: 0.55, clearcoat: 0.12 })
     );
-    tray.position.y = 0.025;
+    tray.position.y = 0.028;
+    tray.receiveShadow = true;
     this.ecoTurnGroup.add(tray);
 
-    const specimens: Array<{ x: number; z: number; col: number; r: number }> = [
-      { x: -0.35, z: -0.2, col: 0x4e342e, r: 0.1 }, // ant
-      { x: 0.35, z: -0.2, col: 0x37474f, r: 0.11 }, // spider
-      { x: -0.35, z: 0.25, col: 0x8d6e63, r: 0.12 }, // sparrow
-      { x: 0.35, z: 0.25, col: 0xff7043, r: 0.11 }, // goldfish
-      { x: 0, z: 0, col: 0x43a047, r: 0.14 } // leaf specimen
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0xa3d977, roughness: 0.8 });
+    const grassTop = new THREE.Mesh(new THREE.CylinderGeometry(0.80, 0.80, 0.012, 32), grassMat);
+    grassTop.position.y = 0.058;
+    grassTop.receiveShadow = true;
+    this.ecoTurnGroup.add(grassTop);
+
+    // 8 Clickable CC0 & Sculta Cartoon 3D Eco Specimens (NO raw primitive dodecahedrons!)
+    const ecoSpecs: Array<{
+      url: string;
+      x: number;
+      z: number;
+      h: number;
+      rotY: number;
+      title: string;
+      desc: string;
+    }> = [
+      {
+        url: '/models/eco/ant_cartoon.glb',
+        x: -0.52,
+        z: 0.18,
+        h: 0.14,
+        rotY: 0.6,
+        title: '🐜 개미 (곤충류)',
+        desc: '몸이 머리·가슴·배 3부분으로 나뉘고 다리가 6개(3쌍)인 대표적인 곤충이에요!'
+      },
+      {
+        url: '/models/eco/spider.glb',
+        x: 0.52,
+        z: 0.22,
+        h: 0.18,
+        rotY: -0.7,
+        title: '🕷️ 거미 (거미류 · 곤충 아님!)',
+        desc: '다리가 8개(4쌍)이고 머리가슴·배 2부분이라 곤충과 다르게 분류해요.'
+      },
+      {
+        url: '/models/eco/sparrow_cartoon.glb',
+        x: -0.32,
+        z: -0.44,
+        h: 0.22,
+        rotY: 0.4,
+        title: '🐦 참새 (조류)',
+        desc: '온몸이 깃털로 덮여 있고 날개와 부리가 있으며 알을 낳아 번식해요.'
+      },
+      {
+        url: '/models/eco/goldfish.glb',
+        x: 0.34,
+        z: -0.42,
+        h: 0.19,
+        rotY: -0.6,
+        title: '🐟 금붕어 (어류)',
+        desc: '물속에 살며 아가미로 숨을 쉬고 지느러미로 헤엄쳐요.'
+      },
+      {
+        url: '/models/eco/frog.glb',
+        x: -0.02,
+        z: 0.52,
+        h: 0.2,
+        rotY: 0,
+        title: '🐸 개구리 (양서류)',
+        desc: '어릴 때(올챙이)는 물에서 아가미로, 자라면 땅과 물에서 폐와 피부로 숨 쉬어요.'
+      },
+      {
+        url: '/models/eco/fox.glb',
+        x: -0.48,
+        z: -0.14,
+        h: 0.32,
+        rotY: 0.9,
+        title: '🦊 여우 (포유류 · 2차 소비자)',
+        desc: '먹이 피라미드에서 작은 동물을 먹는 소비자이며 털이 있고 새끼를 낳아 젖을 먹여요.'
+      },
+      {
+        url: '/models/eco/mushroom.glb',
+        x: 0.48,
+        z: -0.12,
+        h: 0.22,
+        rotY: 0,
+        title: '🍄 버섯 (균류 · 분해자)',
+        desc: '죽은 생물이나 배설물을 분해해 자연으로 되돌려 보내는 중요한 분해자예요!'
+      },
+      {
+        url: '/models/plants/flower_stage4.glb',
+        x: 0.0,
+        z: -0.02,
+        h: 0.36,
+        rotY: 0,
+        title: '🌸 꽃 식물 (생산자)',
+        desc: '햇빛으로 광합성을 해 스스로 양분을 만들어 생태계 먹이 사슬의 시작이 되는 생산자예요!'
+      }
     ];
-    for (const sp of specimens) {
-      const m = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(sp.r, 1),
-        new THREE.MeshStandardMaterial({ color: sp.col, roughness: 0.6 })
-      );
-      m.position.set(sp.x, sp.r + 0.05, sp.z);
-      m.castShadow = true;
-      this.ecoTurnGroup.add(m);
+
+    for (const sp of ecoSpecs) {
+      void this.loadCartoonPlantTemplate(sp.url).then((model) => {
+        if (!model) return;
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const sz = new THREE.Vector3();
+        box.getSize(sz);
+        const sc = sp.h / Math.max(0.05, sz.y);
+        model.scale.setScalar(sc);
+        model.updateMatrixWorld(true);
+        const sb = new THREE.Box3().setFromObject(model);
+        const c = new THREE.Vector3();
+        sb.getCenter(c);
+        model.position.set(sp.x - c.x, 0.064 - sb.min.y, sp.z - c.z);
+        model.rotation.y = sp.rotY;
+        model.userData.ecoTitle = sp.title;
+        model.userData.ecoDesc = sp.desc;
+        this.ecoTurnGroup.add(model);
+      });
     }
+
+    this.ecoTurnGroup.position.set(-0.28, 0, 0);
     this.ecoGroup.add(this.ecoTurnGroup);
+
+    // Dedicated 3D Butterfly Life-Cycle Observation Pedestal (알 -> 애벌레 -> 번데기 -> 배추흰나비!)
+    const bfPedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.36, 0.08, 28),
+      new THREE.MeshPhysicalMaterial({ color: 0xfef3c7, roughness: 0.45, clearcoat: 0.15 })
+    );
+    bfPedestal.position.set(0.95, 0.04, 0.05);
+    bfPedestal.receiveShadow = true;
+    this.ecoGroup.add(bfPedestal);
+
+    this.butterflyStageMount.position.set(0.95, 0.08, 0.05);
+    this.ecoGroup.add(this.butterflyStageMount);
+  }
+
+  private showEcoCallout(title: string, desc: string, worldPt: THREE.Vector3): void {
+    if (this.ecoCalloutObj) {
+      this.ecoGroup.remove(this.ecoCalloutObj);
+    }
+    const el = document.createElement('div');
+    el.className = 'css2d-part-callout';
+    el.innerHTML = `<div class="css2d-part-title">${title}</div><div class="css2d-part-desc">${desc}</div>`;
+    const obj = new CSS2DObject(el);
+    obj.position.set(worldPt.x, worldPt.y + 0.18, worldPt.z);
+    this.ecoGroup.add(obj);
+    this.ecoCalloutObj = obj;
+  }
+
+  private updateButterflyStageModel(stageIdx: number): void {
+    if (stageIdx === this.lastButterflyStage) return;
+    this.lastButterflyStage = stageIdx;
+    const names = ['알 (1단계)', '애벌레 (2단계)', '번데기 (3단계)', '어른벌레 · 배추흰나비 (4단계)'];
+    const descs = [
+      '배춧잎 뒷면에 붙은 작고 노란 옥수수 모양의 알이에요.',
+      '알에서 깨어나 배춧잎을 갉아 먹으며 허물을 벗고 쑥쑥 자라요.',
+      '먹이를 먹지 않고 단단한 껍질 속에서 어른벌레로 변신(탈바꿈)해요.',
+      '날개가 활짝 펼쳐진 배추흰나비가 되어 꽃꿀을 먹고 다시 알을 낳아요!'
+    ];
+    const url = `/models/eco/butterfly_stage${Math.max(0, Math.min(3, stageIdx))}.glb`;
+    void this.loadCartoonPlantTemplate(url).then((model) => {
+      if (!model) return;
+      while (this.butterflyStageMount.children.length > 0) {
+        this.butterflyStageMount.remove(this.butterflyStageMount.children[0]);
+      }
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const sc = 0.28 / Math.max(0.04, Math.max(sz.x, sz.y, sz.z));
+      model.scale.setScalar(sc);
+      model.updateMatrixWorld(true);
+      const sb = new THREE.Box3().setFromObject(model);
+      const c = new THREE.Vector3();
+      sb.getCenter(c);
+      model.position.set(-c.x, -sb.min.y, -c.z);
+      model.userData.ecoTitle = `🦋 배추흰나비 한살이 · ${names[stageIdx] ?? ''}`;
+      model.userData.ecoDesc = descs[stageIdx] ?? '';
+      this.butterflyStageMount.add(model);
+    });
   }
 
   private buildMicroStation(): void {
@@ -744,7 +946,50 @@ export class LifeSceneManager {
   }
 
   selectAnatomyOrgan(organId: string): void {
-    this.livingAnatomy?.setSelectedOrgan(organId);
+    if (!this.livingAnatomy) return;
+    this.livingAnatomy.setSelectedOrgan(organId);
+    // Smoothly zoom camera right up close to inspect the selected organ!
+    const pose = this.livingAnatomy.getOrganFocusPose(organId);
+    this.organZoomAnim = {
+      targetPos: pose.cameraPos,
+      targetLook: pose.target,
+      active: true
+    };
+    this.isOrganZoomed = true;
+    // Make outer translucent skin extra clear during close-up organ inspection!
+    this.livingAnatomy.setSkinOpacity(0.06);
+
+    const card = ORGAN_CURRICULUM_CARDS[organId];
+    if (card) {
+      if (this.anatomyOrganCalloutObj) {
+        this.anatomyGroup.remove(this.anatomyOrganCalloutObj);
+      }
+      const el = document.createElement('div');
+      el.className = 'css2d-part-callout';
+      el.innerHTML = `<div class="css2d-part-title">🔎 ${card.nameKo}</div><div class="css2d-part-desc">${card.liveActionKo}</div>`;
+      const lbl = new CSS2DObject(el);
+      lbl.position.set(pose.target.x + 0.12, pose.target.y + 0.08, pose.target.z);
+      this.anatomyGroup.add(lbl);
+      this.anatomyOrganCalloutObj = lbl;
+    }
+  }
+
+  resetAnatomyZoom(): void {
+    this.isOrganZoomed = false;
+    this.livingAnatomy?.setSkinOpacity(0.22);
+    if (this.anatomyOrganCalloutObj) {
+      this.anatomyGroup.remove(this.anatomyOrganCalloutObj);
+      this.anatomyOrganCalloutObj = null;
+    }
+    this.organZoomAnim = {
+      targetPos: new THREE.Vector3(0.18, 1.18, 2.25),
+      targetLook: new THREE.Vector3(0.05, 0.92, 0.0),
+      active: true
+    };
+  }
+
+  isAnatomyOrganZoomed(): boolean {
+    return this.isOrganZoomed;
   }
 
   getAnatomyTelemetry(): AnatomyTelemetry | null {
@@ -833,9 +1078,10 @@ export class LifeSceneManager {
       this.stemCutDisk.position.y = 0.04 + state.stemCutHeight_cm * 0.015;
     }
 
-    // 2. Eco Turntable
+    // 2. Eco Turntable & 3D Butterfly Metamorphosis Stage
     if (state.viewMode === 'eco_classify') {
       this.ecoTurnGroup.rotation.y = (state.specimenRotation_deg * Math.PI) / 180;
+      this.updateButterflyStageModel(state.butterflyStageIdx);
     }
 
     // 3. Microscope Eyepiece CanvasTexture

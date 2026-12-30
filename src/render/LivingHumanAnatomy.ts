@@ -138,6 +138,7 @@ export class LivingHumanAnatomy {
   private currentKneeDeg = 6;
   private targetKneeDeg = 6;
   private selectedOrganId: string | null = 'heart';
+  private skinMatRef: THREE.MeshPhysicalMaterial | null = null;
 
   // Animated organ references
   private heartGroup = new THREE.Group();
@@ -256,6 +257,7 @@ export class LivingHumanAnatomy {
         side: THREE.DoubleSide
       })
     );
+    this.skinMatRef = skinMat;
 
     // Sculpted head shell
     const headShell = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.108, 24, 20)), skinMat);
@@ -1178,6 +1180,32 @@ export class LivingHumanAnatomy {
         this.brainMat.emissiveIntensity = 0.08;
       }
     }
+  }
+
+  setSkinOpacity(opacity: number): void {
+    if (this.skinMatRef) {
+      this.skinMatRef.opacity = opacity;
+    }
+  }
+
+  /**
+   * Returns exact world-space close-up camera & target coordinates for zooming smoothly into any clicked organ!
+   */
+  getOrganFocusPose(organId: string): { target: THREE.Vector3; cameraPos: THREE.Vector3 } {
+    const localMap: Record<string, { t: [number, number, number]; cam: [number, number, number] }> = {
+      brain: { t: [0, 1.56, 0.02], cam: [0.16, 1.62, 0.56] },
+      heart: { t: [0.025, 1.22, 0.04], cam: [0.14, 1.27, 0.52] },
+      lungs: { t: [0, 1.24, 0.02], cam: [0.18, 1.30, 0.68] },
+      stomach: { t: [0.04, 1.04, 0.04], cam: [0.18, 1.08, 0.56] },
+      liver: { t: [-0.05, 1.08, 0.04], cam: [-0.18, 1.12, 0.55] },
+      kidneys: { t: [0, 0.99, -0.02], cam: [0.22, 1.04, 0.62] },
+      muscles: { t: [0.26, 1.12, 0.04], cam: [0.58, 1.18, 0.64] }
+    };
+    const spec = localMap[organId] ?? localMap.heart;
+    this.root.updateMatrixWorld(true);
+    const target = new THREE.Vector3(...spec.t).applyMatrix4(this.root.matrixWorld);
+    const cameraPos = new THREE.Vector3(...spec.cam).applyMatrix4(this.root.matrixWorld);
+    return { target, cameraPos };
   }
 
   dispose(): void {
