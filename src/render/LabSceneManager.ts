@@ -293,36 +293,35 @@ export class LabSceneManager {
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Expanded Main Lab Workbench (4.2m × 1.65m) — Photorealistic Epoxy PBR (Color + Roughness + Micro-Grain Bump)!
+    // Expanded Main Lab Workbench (4.2m × 1.65m) — Photorealistic Matte-Satin Epoxy PBR (Color + Roughness + Micro-Grain Bump)!
     const epoxyPbr = getEpoxyBenchPbrMaps();
     const topGeo = new THREE.BoxGeometry(4.2, 0.08, 1.65);
     const topMat = new THREE.MeshPhysicalMaterial({
       map: epoxyPbr.map,
       roughnessMap: epoxyPbr.roughnessMap,
       bumpMap: epoxyPbr.bumpMap,
-      bumpScale: 0.0025,
-      roughness: 0.48,
-      metalness: 0.06,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.34,
-      envMapIntensity: 1.25
+      bumpScale: 0.0028,
+      roughness: 0.76,
+      metalness: 0.04,
+      clearcoat: 0.0,
+      envMapIntensity: 0.42
     });
     const benchTop = new THREE.Mesh(topGeo, topMat);
     benchTop.position.set(0.05, TABLE_TOP_Y - 0.04, 0.05);
     benchTop.receiveShadow = true;
     this.scene.add(benchTop);
 
-    // Satin dark anti-slip chemical lab mat with micro-grain roughness
+    // Matte-satin dark anti-slip chemical lab mat with micro-grain roughness
     const matGeo = new THREE.BoxGeometry(3.94, 0.004, 1.44);
     const matMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1a2630,
+      color: 0x1b2833,
       roughnessMap: epoxyPbr.roughnessMap,
       bumpMap: epoxyPbr.bumpMap,
-      bumpScale: 0.002,
-      roughness: 0.62,
-      metalness: 0.04,
-      clearcoat: 0.14,
-      envMapIntensity: 1.1
+      bumpScale: 0.0022,
+      roughness: 0.84,
+      metalness: 0.02,
+      clearcoat: 0.0,
+      envMapIntensity: 0.35
     });
     const labMat = new THREE.Mesh(matGeo, matMat);
     labMat.position.set(0.05, TABLE_TOP_Y - 0.001, 0.05);
@@ -542,8 +541,8 @@ export class LabSceneManager {
       composer.setSize(w, h);
 
       const renderPass = new RenderPass(this.scene, this.camera);
-      // Strictly HDR-selective threshold (1.65): ONLY emissive flames/lava/bulbs/sparks bloom; classroom walls & dark bench stay razor-sharp!
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.32, 1.65);
+      // Ultra-clean selective HDR Bloom (threshold 2.2): completely eliminates RoomEnvironment reflection haze while blooming true HDR flames, lava & bulbs!
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.26, 2.2);
       const outputPass = new OutputPass();
 
       composer.addPass(renderPass);
@@ -829,7 +828,8 @@ export class LabSceneManager {
       this.scene.background = new THREE.Color(0xeaf5fb);
       this.scene.fog = new THREE.Fog(0xeaf5fb, 10.5, 24);
       this.scene.environment = this.hqEnvTex;
-      this.renderer.toneMappingExposure = 0.98;
+      this.scene.environmentIntensity = 0.68;
+      this.renderer.toneMappingExposure = 0.96;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       this.renderer.shadowMap.enabled = true;
       this.dirLight.castShadow = true;
@@ -1086,7 +1086,7 @@ export class LabSceneManager {
       cur = cur.parent;
     }
 
-    if (!foundRoot) {
+    if (!foundRoot || !labelKo.trim()) {
       this.clearHoverFeedback();
       return;
     }
