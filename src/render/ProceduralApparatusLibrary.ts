@@ -556,6 +556,147 @@ export function createProceduralApparatus(id: string): ProceduralApparatusContro
       extraParticle?.update(dt, elapsed);
       arrow.position.x = -0.05 + Math.sin(elapsed * 2.5) * 0.03;
     };
+  } else if (id === 'steel_pins') {
+    // Shiny ferromagnetic steel dressmaker pins & thumbtacks scattered on a small mat (attracted to magnets!)
+    const padMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 }));
+    const matDisk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.058, 0.06, 0.004, 24)), padMat);
+    matDisk.position.y = 0.002;
+    matDisk.userData.noOutline = true;
+    group.add(matDisk);
+
+    const steelMat = track(new THREE.MeshStandardMaterial({ color: 0xdbe4ee, metalness: 0.92, roughness: 0.16 }));
+    const headColors = [0xef4444, 0x3b82f6, 0xf59e0b, 0x10b981, 0xa855f7, 0xf97316];
+    const shaftGeo = track(new THREE.CylinderGeometry(0.0014, 0.0005, 0.038, 8));
+    const headGeo = track(new THREE.SphereGeometry(0.0055, 10, 8));
+
+    const pins: THREE.Group[] = [];
+    for (let i = 0; i < 10; i++) {
+      const pinG = new THREE.Group();
+      const shaft = new THREE.Mesh(shaftGeo, steelMat);
+      shaft.rotation.z = Math.PI / 2;
+      shaft.position.x = 0.015;
+      const head = new THREE.Mesh(headGeo, createToonMaterial(headColors[i % headColors.length]));
+      head.position.x = -0.005;
+      pinG.add(shaft, head);
+      const ang = (i / 10) * Math.PI * 2 + 0.3;
+      const r = 0.014 + (i % 3) * 0.013;
+      pinG.position.set(Math.cos(ang) * r, 0.009, Math.sin(ang) * r);
+      pinG.rotation.y = ang + 0.7;
+      pinG.userData.homePos = pinG.position.clone();
+      group.add(pinG);
+      pins.push(pinG);
+    }
+    group.userData.ferromagnetic = true;
+    group.userData.ferroPins = pins;
+  } else if (id === 'steel_clips') {
+    // Shiny chrome steel paperclips & iron nails (attracted & snapped to magnets!)
+    const steelMat = track(new THREE.MeshStandardMaterial({ color: 0xd8e2ec, metalness: 0.94, roughness: 0.14 }));
+    const nailMat = track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.25 }));
+    const clipGeo = track(new THREE.TorusGeometry(0.014, 0.0022, 8, 18));
+    const nailGeo = track(new THREE.CylinderGeometry(0.0026, 0.001, 0.048, 8));
+    const nailHeadGeo = track(new THREE.CylinderGeometry(0.006, 0.006, 0.0025, 10));
+
+    for (let i = 0; i < 6; i++) {
+      const clip = new THREE.Mesh(clipGeo, steelMat);
+      clip.scale.set(1.55, 0.62, 1);
+      clip.rotation.x = Math.PI / 2;
+      clip.rotation.z = i * 0.7;
+      clip.position.set((i - 2.5) * 0.018, 0.004 + (i % 2) * 0.003, ((i % 3) - 1) * 0.018);
+      group.add(clip);
+    }
+    for (let i = 0; i < 4; i++) {
+      const nailG = new THREE.Group();
+      const body = new THREE.Mesh(nailGeo, nailMat);
+      body.rotation.z = Math.PI / 2;
+      const nh = new THREE.Mesh(nailHeadGeo, nailMat);
+      nh.rotation.z = Math.PI / 2;
+      nh.position.x = -0.024;
+      nailG.add(body, nh);
+      nailG.position.set(-0.02 + i * 0.016, 0.006, 0.032 - (i % 2) * 0.014);
+      nailG.rotation.y = 0.4 * i - 0.5;
+      group.add(nailG);
+    }
+    group.userData.ferromagnetic = true;
+  } else if (id === 'iron_filings') {
+    // Transparent acrylic Magnetic Field Observation Tray with 180 live 3D iron filing slivers!
+    const trayFrame = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.24, 0.014, 0.18)),
+      track(createPhysicalGlassMaterial({ color: 0xf4fbff, transmission: 0.82, roughness: 0.08, ior: 1.49 }))
+    );
+    trayFrame.position.y = 0.007;
+    trayFrame.userData.noOutline = true;
+    group.add(trayFrame);
+
+    const rimMat = createToonMaterial(0x64748b);
+    for (const [rx, rz, rw, rd] of [
+      [0, -0.09, 0.246, 0.006],
+      [0, 0.09, 0.246, 0.006],
+      [-0.12, 0, 0.006, 0.186],
+      [0.12, 0, 0.006, 0.186]
+    ] as const) {
+      const rMesh = new THREE.Mesh(track(new THREE.BoxGeometry(rw, 0.016, rd)), rimMat);
+      rMesh.position.set(rx, 0.008, rz);
+      group.add(rMesh);
+    }
+
+    const FILING_COUNT = 180;
+    const fGeo = track(new THREE.BoxGeometry(0.011, 0.0018, 0.0022));
+    const fMat = track(new THREE.MeshStandardMaterial({ color: 0x262d36, metalness: 0.82, roughness: 0.35 }));
+    const instMesh = new THREE.InstancedMesh(fGeo, fMat, FILING_COUNT);
+    instMesh.userData.noOutline = true;
+    const baseOffsets: Array<{ x: number; z: number; randYaw: number }> = [];
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < FILING_COUNT; i++) {
+      const col = i % 15;
+      const row = Math.floor(i / 15);
+      const bx = -0.10 + (col / 14) * 0.20 + (Math.random() - 0.5) * 0.011;
+      const bz = -0.072 + (row / 11) * 0.144 + (Math.random() - 0.5) * 0.010;
+      const ry = Math.random() * Math.PI;
+      baseOffsets.push({ x: bx, z: bz, randYaw: ry });
+      dummy.position.set(bx, 0.016, bz);
+      dummy.rotation.set(0, ry, 0);
+      dummy.updateMatrix();
+      instMesh.setMatrixAt(i, dummy.matrix);
+    }
+    instMesh.instanceMatrix.needsUpdate = true;
+    group.add(instMesh);
+
+    // Expose live dipole field alignment callback so ToolInteractionSystem aligns all 180 iron filings in real time!
+    group.userData.ironFilingsData = {
+      instMesh,
+      baseOffsets,
+      dummy
+    };
+  } else if (id === 'resistor_kit') {
+    // Detailed Axial Ceramic 4-Band Color-Coded Resistor mounted on classroom test base!
+    const base = new THREE.Mesh(track(new THREE.BoxGeometry(0.11, 0.014, 0.056)), createToonMaterial(0x334155));
+    base.position.y = 0.007;
+    const leadMat = track(new THREE.MeshStandardMaterial({ color: 0xdbe4ee, metalness: 0.92, roughness: 0.18 }));
+    const ceramic = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.012, 0.012, 0.052, 18)),
+      createToonMaterial(0xe8c694)
+    );
+    ceramic.rotation.z = Math.PI / 2;
+    ceramic.position.y = 0.026;
+    const wire = new THREE.Mesh(track(new THREE.CylinderGeometry(0.0022, 0.0022, 0.095, 10)), leadMat);
+    wire.rotation.z = Math.PI / 2;
+    wire.position.y = 0.026;
+    group.add(base, ceramic, wire);
+    const bandCols = [0x8b4513, 0x111827, 0xdc2626, 0xf59e0b];
+    bandCols.forEach((col, i) => {
+      const band = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.0126, 0.0126, 0.0055, 18)),
+        createToonMaterial(col)
+      );
+      band.rotation.z = Math.PI / 2;
+      band.position.set(-0.016 + i * 0.0105, 0.026, 0);
+      group.add(band);
+    });
+    for (const sx of [-0.044, 0.044]) {
+      const post = new THREE.Mesh(track(new THREE.CylinderGeometry(0.005, 0.005, 0.022, 12)), leadMat);
+      post.position.set(sx, 0.022, 0);
+      group.add(post);
+    }
   } else {
     return null;
   }

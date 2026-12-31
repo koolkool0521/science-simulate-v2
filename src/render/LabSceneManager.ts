@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { AppSettings, LightingPreset } from '../core/settingsStore.ts';
+import type { CircuitCornerConfig, CircuitCornerMetrics } from '../core/circuitSim.ts';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
@@ -17,6 +18,7 @@ import {
   type BenchPhysicsBodySpec,
   BenchPhysicsSystem
 } from './BenchPhysicsSystem.ts';
+import { CircuitCorner3D } from './CircuitCorner3D.ts';
 import { FirstPersonHands3D } from './FirstPersonHands3D.ts';
 import {
   type AdventureStateSnapshot,
@@ -111,6 +113,7 @@ export class LabSceneManager {
   private hands: FirstPersonHands3D;
   private animator: ActionAnimator;
   private adventure: KidScientistAdventure;
+  private circuitCorner: CircuitCorner3D;
   private classroomAnatomy: LivingHumanAnatomy | null = null;
 
   // Smooth continuous cart interpolation (prevents sudden teleporting!)
@@ -241,6 +244,7 @@ export class LabSceneManager {
     this.animator = new ActionAnimator(this.scene, this.hands);
 
     this.buildBrightScienceRoom();
+    this.circuitCorner = new CircuitCorner3D(this.scene);
     this.adventure = new KidScientistAdventure(
       this.scene,
       (snap) => this.callbacks.onAdventureStateChanged?.(snap),
@@ -695,6 +699,80 @@ export class LabSceneManager {
     }
     this.callbacks.onManifestStateChanged?.();
     return inst;
+  }
+
+  /**
+   * 1-Click Magnet Experiment Kit: spawns bar_magnet, steel_pins, iron_filings, steel_clips & compass
+   * in an ideal layout on the bench so students immediately see magnetic attraction, field lines, and compass deflection!
+   */
+  async spawnMagnetExperimentKit(): Promise<void> {
+    if (this.adventure.isExploreMode()) {
+      this.setExploreMode(false);
+    }
+    const kitSpec: Array<{ assetId: string; x: number; z: number; rotY?: number }> = [
+      { assetId: 'bar_magnet', x: 0.02, z: 0.14, rotY: 0 },
+      { assetId: 'steel_pins', x: -0.22, z: 0.16, rotY: 0.15 },
+      { assetId: 'steel_clips', x: 0.25, z: 0.18, rotY: -0.1 },
+      { assetId: 'iron_filings', x: 0.02, z: -0.16, rotY: 0 },
+      { assetId: 'compass', x: -0.24, z: -0.14, rotY: 0 }
+    ];
+    let magnetInstId: string | null = null;
+    for (const item of kitSpec) {
+      // Reuse existing asset instance if already on bench so clicking repeatedly just repositions cleanly!
+      let inst = [...this.manifestInstances.values()].find((m) => m.assetId === item.assetId) ?? null;
+      if (!inst) {
+        this.manifestSpawnCounter += 1;
+        const instanceId = `manifest-${item.assetId}-${this.manifestSpawnCounter}`;
+        inst = await this.assetManager.loadOrCreateAsset(item.assetId, instanceId);
+        if (!inst) continue;
+        this.scene.add(inst.group);
+        this.manifestInstances.set(instanceId, inst);
+      }
+      inst.group.position.set(item.x, TABLE_TOP_Y, item.z);
+      inst.group.rotation.set(0, item.rotY ?? 0, 0);
+      this.spawnBurst(new THREE.Vector3(item.x, TABLE_TOP_Y + 0.06, item.z), 0x38bdf8, 12);
+      if (item.assetId === 'bar_magnet') magnetInstId = inst.instanceId;
+    }
+    this.syncAllPhysicsBodies();
+    if (magnetInstId) this.selectManifestInstance(magnetInstId);
+    // Focus nicely on the magnetism kit area
+    this.controls.target.set(0.02, TABLE_TOP_Y + 0.04, 0.04);
+    this.camera.position.set(0.02, 0.88, 1.12);
+    this.controls.update();
+    this.callbacks.onManifestStateChanged?.();
+  }
+
+  getCircuitCornerConfig(): CircuitCornerConfig {
+    return this.circuitCorner.getConfig();
+  }
+
+  getCircuitCornerMetrics(): CircuitCornerMetrics {
+    return this.circuitCorner.getMetrics();
+  }
+
+  updateCircuitCornerConfig(patch: Partial<CircuitCornerConfig>): CircuitCornerMetrics {
+    const metrics = this.circuitCorner.updateConfig(patch);
+    this.spawnBurst(
+      new THREE.Vector3(
+        CircuitCorner3D.BOARD_WORLD_POS.x,
+        TABLE_TOP_Y + 0.14,
+        CircuitCorner3D.BOARD_WORLD_POS.z
+      ),
+      metrics.isShortCircuit ? 0xff4500 : 0xfde047,
+      metrics.isShortCircuit ? 26 : 12
+    );
+    return metrics;
+  }
+
+  focusCircuitCorner(): void {
+    if (this.adventure.isExploreMode()) {
+      this.setExploreMode(false);
+    }
+    const bp = CircuitCorner3D.BOARD_WORLD_POS;
+    // Slight leftward target shift so the 3D circuit board sits prominently to the right of the floating control dock
+    this.controls.target.set(bp.x - 0.14, bp.y + 0.08, bp.z + 0.02);
+    this.camera.position.set(bp.x - 0.10, bp.y + 0.78, bp.z + 0.96);
+    this.controls.update();
   }
 
   selectManifestInstance(instanceId: string | null): void {
@@ -1788,6 +1866,7 @@ export class LabSceneManager {
 
     this.benchPhysics.step(dt);
     this.toolInteractions.update(dt, elapsed, this.manifestInstances, this.manifestLiquidState, engTargets);
+    this.circuitCorner.update(dt, elapsed);
     this.burstParticles.update(dt);
 
     for (const inst of this.manifestInstances.values()) {
@@ -1821,6 +1900,7 @@ export class LabSceneManager {
     this.animator.dispose();
     this.hands.dispose();
     this.clearAllManifestInstances();
+    this.circuitCorner.dispose();
     this.toolInteractions.dispose();
     this.benchPhysics.dispose();
     this.burstParticles.dispose();

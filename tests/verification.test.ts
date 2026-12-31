@@ -20,6 +20,7 @@ import {
   verifyAllEquationsBalanced
 } from '../src/core/chemistry.ts';
 import { ClassroomStore } from '../src/core/classroom.ts';
+import { DEFAULT_CIRCUIT_CONFIG, solveCircuitCorner } from '../src/core/circuitSim.ts';
 import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.ts';
 import {
   equatorialToKoreaAltAz,
@@ -958,6 +959,61 @@ test('E8: Solar System 8 planets + textures + curriculum cards & Korea 37.5N tim
   const orion21 = equatorialToKoreaAltAz(5.6, -1.2, 1, 21, 37.5);
   const orion23 = equatorialToKoreaAltAz(5.6, -1.2, 1, 23, 37.5);
   assert.ok(orion23.az_deg > orion21.az_deg + 20, 'Constellations must move East -> South -> West with time');
+});
+
+// 23. Magnetism Materials Manifest + Thumbnails & Electrical Circuit Corner Ohm's Law Solver
+test('E9: Magnetism materials (steel pins/iron filings/clips/resistor) & Circuit Corner Ohm Law brightness/RPM', () => {
+  const manifestRaw = JSON.parse(fs.readFileSync('src/data/assetsManifest.json', 'utf8')) as {
+    assets: Array<{ id: string }>;
+  };
+  for (const id of ['steel_pins', 'iron_filings', 'steel_clips', 'resistor_kit']) {
+    assert.ok(manifestRaw.assets.some((item) => item.id === id), `Missing manifest asset: ${id}`);
+  }
+  for (const thumb of ['steel_pins.jpg', 'iron_filings.jpg', 'steel_clips.jpg', 'resistor.jpg']) {
+    assert.equal(fs.existsSync(`public/textures/tools/${thumb}`), true, `Missing studio thumbnail: ${thumb}`);
+  }
+
+  // Switch OFF -> zero current, zero brightness, zero RPM
+  const offM = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, switchClosed: false });
+  assert.equal(offM.totalCurrent_A, 0);
+  assert.equal(offM.bulbBrightness_pct, 0);
+  assert.equal(offM.motorRpm, 0);
+
+  // Series batteries: 3 cells (4.5V) > 2 cells (3.0V) > 1 cell (1.5V) in both brightness & motor RPM!
+  const s1 = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, batteryCount: 1, batteryConnection: 'series' });
+  const s2 = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, batteryCount: 2, batteryConnection: 'series' });
+  const s3 = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, batteryCount: 3, batteryConnection: 'series' });
+  assert.equal(s1.totalVoltage_V, 1.5);
+  assert.equal(s2.totalVoltage_V, 3.0);
+  assert.equal(s3.totalVoltage_V, 4.5);
+  assert.ok(s3.bulbBrightness_pct > s2.bulbBrightness_pct && s2.bulbBrightness_pct > s1.bulbBrightness_pct);
+  assert.ok(s3.motorRpm > s2.motorRpm && s2.motorRpm > s1.motorRpm);
+
+  // Parallel batteries: 2 parallel stays at 1.5V (same voltage & near-identical brightness to 1 cell)
+  const p2 = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, batteryCount: 2, batteryConnection: 'parallel' });
+  assert.equal(p2.totalVoltage_V, 1.5);
+  assert.ok(Math.abs(p2.bulbBrightness_pct - s1.bulbBrightness_pct) <= 3);
+
+  // Adding a 20 Ohm resistor strictly lowers current, brightness & motor RPM
+  const withR = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, batteryCount: 2, resistorOhm: 20 });
+  assert.ok(withR.totalCurrent_A < s2.totalCurrent_A);
+  assert.ok(withR.bulbBrightness_pct < s2.bulbBrightness_pct);
+  assert.ok(withR.motorRpm < s2.motorRpm);
+
+  // Polarity reversal flips flow direction
+  const rev = solveCircuitCorner({ ...DEFAULT_CIRCUIT_CONFIG, polarityReversed: true });
+  assert.equal(rev.flowDirection, -1);
+
+  // Short circuit protection when no load & 0 Ohm resistor
+  const shortM = solveCircuitCorner({
+    ...DEFAULT_CIRCUIT_CONFIG,
+    hasBulb: false,
+    hasMotor: false,
+    resistorOhm: 0,
+    switchClosed: true
+  });
+  assert.equal(shortM.isShortCircuit, true);
+  assert.equal(shortM.isOverheated, true);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

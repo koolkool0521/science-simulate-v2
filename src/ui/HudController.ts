@@ -16,6 +16,7 @@ import {
   verifyAllEquationsBalanced
 } from '../core/chemistry.ts';
 import { type DisambiguationOption, parseToolChat } from '../core/commandParser.ts';
+import type { CircuitCornerConfig, CircuitCornerMetrics } from '../core/circuitSim.ts';
 import type { ActiveSessionContext, StudentSessionRecord } from '../core/classroom.ts';
 import type { MistakeRecord } from '../core/diagnostics.ts';
 import { computeErosionMetrics, type EarthCommand, type EarthState } from '../core/earth.ts';
@@ -79,6 +80,14 @@ export interface ManifestUiActions {
   ) => void;
 }
 
+export interface CircuitCornerUiActions {
+  getConfig: () => CircuitCornerConfig;
+  getMetrics: () => CircuitCornerMetrics;
+  onUpdateConfig: (patch: Partial<CircuitCornerConfig>) => void;
+  onFocusCircuitCorner: () => void;
+  onSpawnMagnetKit: () => void;
+}
+
 export interface HudCallbacks {
   onCommand: (cmd: Command) => void;
   onAstroCommand: (cmd: AstroCommand) => void;
@@ -121,6 +130,7 @@ export interface HudCallbacks {
   onToggleKoreaConstellations?: () => void;
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
+  circuitCornerActions?: CircuitCornerUiActions;
 }
 
 const CABINET_TOOLS: Array<{ type: ApparatusType; label: string; emoji: string; thumb?: string }> = [
@@ -191,6 +201,7 @@ export class HudController {
   private benchFullscreen = false;
   private benchLeftDrawerOpen = false;
   private benchRightDrawerOpen = false;
+  private circuitCornerOpen = false;
   private astroLeftDrawerOpen = false;
   private astroRightDrawerOpen = false;
   private toastTimer: number | null = null;
@@ -318,6 +329,10 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
+    if (this.circuitCornerOpen) {
+      this.circuitCornerOpen = false;
+      return true;
+    }
     if (this.benchLeftDrawerOpen || this.benchRightDrawerOpen || this.astroLeftDrawerOpen || this.astroRightDrawerOpen) {
       this.benchLeftDrawerOpen = false;
       this.benchRightDrawerOpen = false;
@@ -339,6 +354,7 @@ export class HudController {
       this.teacherModalOpen ||
       this.openStationModal !== null ||
       this.pendingTopicSwitchId !== null ||
+      this.circuitCornerOpen ||
       this.benchLeftDrawerOpen ||
       this.benchRightDrawerOpen ||
       this.astroLeftDrawerOpen ||
@@ -1276,10 +1292,19 @@ export class HudController {
           `
           : '';
 
+        const circuitCornerDockHtml =
+          this.circuitCornerOpen && this.callbacks.circuitCornerActions
+            ? this.renderCircuitCornerDockHtml(
+                this.callbacks.circuitCornerActions.getConfig(),
+                this.callbacks.circuitCornerActions.getMetrics()
+              )
+            : '';
+
         advSlot.innerHTML = `
           ${hintHtml}
           ${missionPillHtml}
           ${drawerEdgeBtnsHtml}
+          ${circuitCornerDockHtml}
           <div class="adv-mode-pill">
             <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 ${exp ? '교실 탐험 중' : '교실로 나가기'}</button>
             <button class="btn sm ${!exp ? 'primary' : ''}" id="btn-adv-bench">🔬 실험 책상 집중</button>
@@ -1336,6 +1361,9 @@ export class HudController {
         });
         advSlot.querySelector('#btn-adv-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
         advSlot.querySelector('#btn-adv-fab-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
+        if (this.circuitCornerOpen && this.callbacks.circuitCornerActions) {
+          this.bindCircuitCornerDockEvents(advSlot, state);
+        }
 
         // Smooth 360-degree touch & mouse virtual analog thumbstick!
         const joyPad = advSlot.querySelector('#adv-joystick') as HTMLElement | null;
@@ -1408,6 +1436,8 @@ export class HudController {
     const spillAlertCount = phys.tippedCount + phys.puddleCount + phys.fireCount;
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
+      <button class="btn sm ${this.circuitCornerOpen ? 'active' : 'primary'}" id="btn-open-circuit-corner" title="건전지·저항·모터·전구·전선을 조합하는 3D 전기회로 코너로 이동합니다">⚡ 전기회로 코너</button>
+      <button class="btn sm mint" id="btn-spawn-magnet-kit" title="막대자석·침핀·철가루 관찰판·클립·나침반 세트를 한 번에 꺼냅니다">🧲 자석·철가루 세트</button>
       <button class="btn sm grape" id="btn-bar-reagents">🧪 시약함</button>
       <button class="btn sm ${spillAlertCount > 0 ? 'danger' : ''}" id="btn-clean-spills" title="화재를 소화하고 넘어진 기구를 바로 세우며 쏟아진 용액을 깨끗이 닦습니다">
         ${phys.fireCount > 0 ? `🧯 소화 · 닦고 세우기 (🔥${phys.fireCount})` : `🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}`}
@@ -1415,10 +1445,24 @@ export class HudController {
       <button class="btn sm ${this.firstPersonHandsOn ? 'active' : ''}" id="btn-toggle-fp-hands">🖐️ 1인칭 손 ${this.firstPersonHandsOn ? 'ON' : 'OFF'}</button>
       <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
       <button class="btn sm" id="btn-cam-reset">🏠 원래 시점</button>
-      <button class="btn sm primary" id="btn-step">▶️ 실험 10단계 진행</button>
-      <button class="btn sm mint" id="btn-preset-c01">🫧 탄산 기체 예시</button>
-      <button class="btn sm" id="btn-swap-mystery">🔀 시료 A/B 바꾸기</button>
+      <button class="btn sm" id="btn-step">▶️ 10단계 진행</button>
+      <button class="btn sm" id="btn-preset-c01">🫧 탄산 예시</button>
+      <button class="btn sm" id="btn-swap-mystery">🔀 시료 A/B</button>
     `;
+    bar.querySelector('#btn-open-circuit-corner')?.addEventListener('click', () => {
+      this.circuitCornerOpen = !this.circuitCornerOpen;
+      if (this.circuitCornerOpen) {
+        this.benchLeftDrawerOpen = false;
+        this.benchRightDrawerOpen = false;
+        this.syncBenchFullscreenDom();
+        this.callbacks.circuitCornerActions?.onFocusCircuitCorner();
+      }
+      this.renderTelemetryAndOverlay(state);
+    });
+    bar.querySelector('#btn-spawn-magnet-kit')?.addEventListener('click', () => {
+      this.circuitCornerOpen = false;
+      this.callbacks.circuitCornerActions?.onSpawnMagnetKit();
+    });
     bar.querySelector('#btn-bar-reagents')?.addEventListener('click', () => {
       this.openStationModal = 'reagent_cabinet';
       this.renderStationModal(state);
@@ -1449,6 +1493,135 @@ export class HudController {
     plannedEl.innerHTML = '';
   }
 
+  private renderCircuitCornerDockHtml(cfg: CircuitCornerConfig, m: CircuitCornerMetrics): string {
+    const brightPct = Math.min(100, Math.round((m.bulbBrightness_pct / 150) * 100));
+    const rText = Number.isFinite(m.totalResistance_Ohm) ? `${m.totalResistance_Ohm.toFixed(1)} Ω` : '∞ (끊김)';
+    return `
+      <div class="circuit-corner-panel" id="circuit-corner-panel" role="region" aria-label="전기회로 실험 코너 조작판">
+        <div class="circuit-panel-head">
+          <span>⚡ 전기회로 실험 코너</span>
+          <button type="button" class="btn sm" id="btn-close-circuit-corner" style="padding:3px 10px;min-height:30px">✕ 닫기</button>
+        </div>
+
+        <div class="circuit-section">
+          <div class="circuit-sec-label">🔋 건전지 개수 (1.5V/개) · 연결 방식</div>
+          <div class="circuit-btn-row">
+            ${([1, 2, 3, 4] as const)
+              .map(
+                (n) =>
+                  `<button type="button" class="circuit-chip ${cfg.batteryCount === n ? 'active' : ''}" data-cc-bat="${n}">${n}개 (${
+                    cfg.batteryConnection === 'series' ? (n * 1.5).toFixed(1) : '1.5'
+                  }V)</button>`
+              )
+              .join('')}
+          </div>
+          <div class="circuit-btn-row" style="margin-top:5px">
+            <button type="button" class="circuit-chip ${cfg.batteryConnection === 'series' ? 'active' : ''}" data-cc-bconn="series">🔗 직렬 (밝아짐↑)</button>
+            <button type="button" class="circuit-chip ${cfg.batteryConnection === 'parallel' ? 'active' : ''}" data-cc-bconn="parallel">🪜 병렬 (오래감)</button>
+            <button type="button" class="circuit-chip ${cfg.polarityReversed ? 'active' : ''}" id="btn-cc-polarity">🔄 +- 반전</button>
+          </div>
+        </div>
+
+        <div class="circuit-section">
+          <div class="circuit-sec-label">🎚️ 저항기 연결 (전류 조절)</div>
+          <div class="circuit-btn-row">
+            ${([0, 5, 10, 20, 50] as const)
+              .map(
+                (ohm) =>
+                  `<button type="button" class="circuit-chip ${cfg.resistorOhm === ohm ? 'active' : ''}" data-cc-res="${ohm}">${
+                    ohm === 0 ? '없음(0Ω)' : `${ohm}Ω`
+                  }</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="circuit-section">
+          <div class="circuit-sec-label">💡 전구 · ⚙️ 모터 · 🔘 스위치</div>
+          <div class="circuit-btn-row">
+            <button type="button" class="circuit-chip ${cfg.hasBulb ? 'active' : ''}" id="btn-cc-bulb">💡 전구 ${cfg.hasBulb ? 'ON' : 'OFF'}</button>
+            ${
+              cfg.hasBulb
+                ? `<button type="button" class="circuit-chip ${cfg.bulbCount === 2 ? 'active' : ''}" id="btn-cc-bulb-cnt">${cfg.bulbCount}개</button>
+                   ${
+                     cfg.bulbCount === 2
+                       ? `<button type="button" class="circuit-chip active" id="btn-cc-bulb-conn">${cfg.bulbConnection === 'series' ? '전구 직렬' : '전구 병렬'}</button>`
+                       : ''
+                   }`
+                : ''
+            }
+            <button type="button" class="circuit-chip ${cfg.hasMotor ? 'active' : ''}" id="btn-cc-motor">⚙️ 모터 ${cfg.hasMotor ? 'ON' : 'OFF'}</button>
+            <button type="button" class="circuit-chip ${cfg.switchClosed ? 'active' : 'danger'}" id="btn-cc-switch">🔘 스위치 ${cfg.switchClosed ? '닫힘(ON)' : '열림(OFF)'}</button>
+          </div>
+        </div>
+
+        <div class="circuit-meter-box ${m.isShortCircuit ? 'danger' : ''}">
+          <div class="circuit-meter-grid">
+            <div><span>전압</span><b>${m.totalVoltage_V.toFixed(1)} V</b></div>
+            <div><span>저항</span><b>${rText}</b></div>
+            <div><span>전류</span><b>${m.totalCurrent_A.toFixed(2)} A</b></div>
+            <div><span>모터</span><b>${m.motorRpm} RPM</b></div>
+          </div>
+          <div class="circuit-bright-row">
+            <span>💡 전구 밝기 <b>${m.bulbBrightness_pct}%</b></span>
+            <div class="circuit-bright-track">
+              <div class="circuit-bright-fill" style="width:${brightPct}%"></div>
+            </div>
+          </div>
+          <div class="circuit-status-text">${m.statusKo}</div>
+          <div class="circuit-lesson-text">📌 ${m.lessonKo}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindCircuitCornerDockEvents(container: Element, state: RoomState): void {
+    const actions = this.callbacks.circuitCornerActions;
+    if (!actions) return;
+    const apply = (patch: Partial<CircuitCornerConfig>) => {
+      actions.onUpdateConfig(patch);
+      this.renderTelemetryAndOverlay(state);
+    };
+    container.querySelector('#btn-close-circuit-corner')?.addEventListener('click', () => {
+      this.circuitCornerOpen = false;
+      soundManager.play('click');
+      this.renderTelemetryAndOverlay(state);
+    });
+    container.querySelectorAll('[data-cc-bat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        apply({ batteryCount: Number(b.getAttribute('data-cc-bat')) as 1 | 2 | 3 | 4 });
+      });
+    });
+    container.querySelectorAll('[data-cc-bconn]').forEach((b) => {
+      b.addEventListener('click', () => {
+        apply({ batteryConnection: b.getAttribute('data-cc-bconn') as 'series' | 'parallel' });
+      });
+    });
+    container.querySelector('#btn-cc-polarity')?.addEventListener('click', () => {
+      apply({ polarityReversed: !actions.getConfig().polarityReversed });
+    });
+    container.querySelectorAll('[data-cc-res]').forEach((b) => {
+      b.addEventListener('click', () => {
+        apply({ resistorOhm: Number(b.getAttribute('data-cc-res')) as 0 | 5 | 10 | 20 | 50 });
+      });
+    });
+    container.querySelector('#btn-cc-bulb')?.addEventListener('click', () => {
+      apply({ hasBulb: !actions.getConfig().hasBulb });
+    });
+    container.querySelector('#btn-cc-bulb-cnt')?.addEventListener('click', () => {
+      apply({ bulbCount: actions.getConfig().bulbCount === 1 ? 2 : 1 });
+    });
+    container.querySelector('#btn-cc-bulb-conn')?.addEventListener('click', () => {
+      apply({ bulbConnection: actions.getConfig().bulbConnection === 'series' ? 'parallel' : 'series' });
+    });
+    container.querySelector('#btn-cc-motor')?.addEventListener('click', () => {
+      apply({ hasMotor: !actions.getConfig().hasMotor });
+    });
+    container.querySelector('#btn-cc-switch')?.addEventListener('click', () => {
+      apply({ switchClosed: !actions.getConfig().switchClosed });
+    });
+  }
+
   private renderManifestDrawerCard(): string {
     const ma = this.callbacks.manifestActions;
     if (!ma) return '';
@@ -1475,7 +1648,7 @@ export class HudController {
     return `
       <div class="card" id="manifest-drawer-card" style="background:linear-gradient(180deg,#ffffff,#f3f8ff);border-color:#93c5fd">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <h3 style="margin:0">📚 54종 교구 도감 소환</h3>
+          <h3 style="margin:0">📚 58종 교구 도감 소환</h3>
           <button class="btn sm" id="btn-toggle-manifest-drawer" type="button" style="padding:4px 10px">
             ${this.manifestDrawerOpen ? '접기 ▲' : '펼치기 ▼'}
           </button>

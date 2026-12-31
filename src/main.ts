@@ -678,6 +678,74 @@ const hud = new HudController(appRoot, {
         refreshAll(false);
       }
     }
+  },
+  circuitCornerActions: {
+    getConfig: () =>
+      sceneA?.getCircuitCornerConfig() ?? {
+        batteryCount: 2,
+        batteryConnection: 'series',
+        resistorOhm: 0,
+        hasBulb: true,
+        bulbCount: 1,
+        bulbConnection: 'series',
+        hasMotor: true,
+        switchClosed: true,
+        polarityReversed: false
+      },
+    getMetrics: () =>
+      sceneA?.getCircuitCornerMetrics() ?? {
+        totalVoltage_V: 3,
+        totalResistance_Ohm: 18.6,
+        totalCurrent_A: 0.16,
+        bulbCurrent_A: 0.16,
+        bulbPower_W: 0.26,
+        bulbBrightness_pct: 58,
+        motorRpm: 138,
+        flowDirection: 1,
+        isCircuitClosed: true,
+        isShortCircuit: false,
+        isOverheated: false,
+        statusKo: '회로가 정상 작동 중입니다.',
+        lessonKo: '건전지·저항·모터·전구를 조합해 보세요.'
+      },
+    onUpdateConfig: (patch) => {
+      const m = sceneA?.updateCircuitCornerConfig(patch);
+      if (m?.isShortCircuit || m?.isOverheated) {
+        soundManager.play('warning');
+      } else if ('switchClosed' in patch || 'polarityReversed' in patch) {
+        soundManager.play('switch');
+      } else {
+        soundManager.play('click');
+      }
+      if (m) {
+        engineA.recordExternalEvent({
+          code: m.isShortCircuit ? 'CIRCUIT_SHORT' : 'CIRCUIT_CORNER',
+          messageKo: `⚡ 전기회로 코너: ${m.totalVoltage_V.toFixed(1)}V · 전류 ${m.totalCurrent_A.toFixed(2)}A · 전구 밝기 ${m.bulbBrightness_pct}% · 모터 ${m.motorRpm}RPM (${m.statusKo})`,
+          severity: m.isShortCircuit ? 'warning' : 'info'
+        });
+      }
+      refreshAll(false);
+    },
+    onFocusCircuitCorner: () => {
+      soundManager.play('zoom');
+      sceneA?.focusCircuitCorner();
+      hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+      hud.showToast('⚡ 전기회로 코너로 이동했습니다! 건전지·저항·모터·전구를 조합해 보세요.');
+      refreshAll(false);
+    },
+    onSpawnMagnetKit: () => {
+      soundManager.play('spawn');
+      void sceneA?.spawnMagnetExperimentKit().then(() => {
+        hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+        engineA.recordExternalEvent({
+          code: 'MAGNET_KIT',
+          messageKo: '🧲 막대자석 · 침핀 · 철가루 관찰판 · 철 클립 · 나침반 실험 세트를 배치했습니다! 자석을 드래그해 보세요.',
+          severity: 'info'
+        });
+        hud.showToast('🧲 자석·침핀·철가루·클립·나침반 세트를 꺼냈습니다! 자석을 가까이 드래그해 보세요.');
+        refreshAll(false);
+      });
+    }
   }
 });
 

@@ -5,6 +5,7 @@ import {
   type MaterialThermalProfile,
   stepMaterialThermodynamics
 } from '../core/materialPhysics.ts';
+import { soundManager } from '../core/soundManager.ts';
 import type { LabObject } from '../core/types.ts';
 import type { SpawnedManifestInstance } from './AssetManager.ts';
 import { LabParticleSystem } from './LabParticleSystem.ts';
@@ -87,6 +88,8 @@ export class ToolInteractionSystem {
   private pourStreamMesh: THREE.Mesh | null = null;
   private pourStreamTimer = 0;
   private hudRefreshAccum = 0;
+  private magneticSnapCooldown = new Map<string, number>();
+  private attachedFerro = new Map<string, { magnetKey: string; offset: THREE.Vector3 }>();
 
   private flameGeo = new THREE.ConeGeometry(0.028, 0.095, 10);
 
@@ -803,23 +806,246 @@ export class ToolInteractionSystem {
       }
     }
 
-    // 6. Magnet <-> Compass continuous deflection
+    // 6. REAL DIPOLE MAGNETIC FIELD PHYSICS:
+    //    - Compass N-needle deflection (BOTH engine compass & manifest compass.glb!)
+    //    - 180 live 3D iron filings aligning along dipole field lines B(r)!
+    //    - Ferromagnetic objects (steel_pins, steel_clips, spoon_spatula) sliding & snapping onto N/S poles!
+    interface MagnetDipole {
+      key: string;
+      nx: number;
+      nz: number;
+      sx: number;
+      sz: number;
+      cx: number;
+      cz: number;
+      strength: number;
+    }
+
+    const dipoles: MagnetDipole[] = [];
+    for (const mag of magnets) {
+      const yaw = mag.group.rotation.y;
+      const halfLen = mag.assetId === 'horseshoe_magnet' ? 0.036 : 0.068;
+      // N-pole is red (+X local), S-pole is blue (-X local)
+      const dx = Math.cos(yaw) * halfLen;
+      const dz = -Math.sin(yaw) * halfLen;
+      const cx = mag.group.position.x;
+      const cz = mag.group.position.z;
+      dipoles.push({
+        key: mag.instanceId,
+        nx: cx + dx,
+        nz: cz + dz,
+        sx: cx - dx,
+        sz: cz - dz,
+        cx,
+        cz,
+        strength: mag.assetId === 'horseshoe_magnet' ? 1.25 : 1.0
+      });
+    }
+    for (const eng of engineObjects) {
+      if (eng.obj.type !== 'magnet') continue;
+      const yaw = eng.group.rotation.y;
+      const halfLen = 0.065;
+      const dx = Math.cos(yaw) * halfLen;
+      const dz = -Math.sin(yaw) * halfLen;
+      const cx = eng.group.position.x;
+      const cz = eng.group.position.z;
+      dipoles.push({
+        key: eng.id,
+        nx: cx + dx,
+        nz: cz + dz,
+        sx: cx - dx,
+        sz: cz - dz,
+        cx,
+        cz,
+        strength: 1.05
+      });
+    }
+
+    const computeFieldB = (px: number, pz: number): { bx: number; bz: number; magNear: boolean } => {
+      // Weak Earth geomagnetic North field (-Z direction)
+      let bx = 0;
+      let bz = -0.14;
+      let magNear = false;
+      for (const m of dipoles) {
+        const dnx = px - m.nx;
+        const dnz = pz - m.nz;
+        const rn2 = dnx * dnx + dnz * dnz + 0.0018;
+        const dsx = px - m.sx;
+        const dsz = pz - m.sz;
+        const rs2 = dsx * dsx + dsz * dsz + 0.0018;
+        if (rn2 < 0.65 || rs2 < 0.65) magNear = true;
+        const fn = (m.strength * 0.028) / Math.pow(rn2, 1.5);
+        const fs = (m.strength * 0.028) / Math.pow(rs2, 1.5);
+        // Field lines emanate OUT of N-pole and enter INTO S-pole
+        bx += dnx * fn - dsx * fs;
+        bz += dnz * fn - dsz * fs;
+      }
+      return { bx, bz, magNear };
+    };
+
+    // 6a. Manifest compasses follow exact dipole field B(r)
     for (const comp of compasses) {
-      let nearestMag: SpawnedManifestInstance | null = null;
-      let nearestDist = 0.55;
-      for (const mag of magnets) {
-        const d = Math.hypot(mag.group.position.x - comp.group.position.x, mag.group.position.z - comp.group.position.z);
-        if (d < nearestDist) {
-          nearestDist = d;
-          nearestMag = mag;
+      const { bx, bz } = computeFieldB(comp.group.position.x, comp.group.position.z);
+      // Red N-tip points along B (at angle=0 pointing -Z => atan2(-bx, -bz))
+      const targetYaw = Math.atan2(-bx, -bz);
+      let diff = targetYaw - comp.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      comp.group.rotation.y += diff * Math.min(1, safeDt * 8.5);
+    }
+
+    // 6b. Engine compasses deflect smoothly along exact dipole field B(r)!
+    for (const eng of engineObjects) {
+      if (eng.obj.type !== 'compass') continue;
+      const { bx, bz, magNear } = computeFieldB(eng.group.position.x, eng.group.position.z);
+      if (magNear) {
+        eng.group.userData.liveMagneticHeadingRad = Math.atan2(-bx, -bz) - eng.group.rotation.y;
+      } else {
+        eng.group.userData.liveMagneticHeadingRad = 0; // Return gently to Earth's geomagnetic North!
+      }
+    }
+
+    // 6c. Live 180 Iron Filings Alignment along exact dipole magnetic field curves!
+    for (const inst of allManifests.values()) {
+      if (inst.assetId !== 'iron_filings') continue;
+      const data = inst.group.userData.ironFilingsData as
+        | {
+            instMesh: THREE.InstancedMesh;
+            baseOffsets: Array<{ x: number; z: number; randYaw: number }>;
+            dummy: THREE.Object3D;
+          }
+        | undefined;
+      if (!data) continue;
+      const trayX = inst.group.position.x;
+      const trayZ = inst.group.position.z;
+      const trayYaw = inst.group.rotation.y;
+      const cosY = Math.cos(trayYaw);
+      const sinY = Math.sin(trayYaw);
+
+      for (let i = 0; i < data.baseOffsets.length; i++) {
+        const b = data.baseOffsets[i];
+        const wx = trayX + b.x * cosY + b.z * sinY;
+        const wz = trayZ - b.x * sinY + b.z * cosY;
+        const { bx, bz, magNear } = computeFieldB(wx, wz);
+        let lx = b.x;
+        let lz = b.z;
+        let yaw = b.randYaw;
+        if (magNear && dipoles.length > 0) {
+          const bLen = Math.hypot(bx, bz);
+          const fieldYaw = Math.atan2(-bz, bx) - trayYaw;
+          const alignFactor = Math.min(1, bLen * 1.4);
+          yaw = b.randYaw * (1 - alignFactor) + fieldYaw * alignFactor;
+          // Gently gather filings slightly toward nearest magnet pole!
+          let bestPx = wx;
+          let bestPz = wz;
+          let bestD2 = 0.08;
+          for (const m of dipoles) {
+            for (const [px, pz] of [
+              [m.nx, m.nz],
+              [m.sx, m.sz]
+            ] as const) {
+              const d2 = (px - wx) * (px - wx) + (pz - wz) * (pz - wz);
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestPx = px;
+                bestPz = pz;
+              }
+            }
+          }
+          if (bestD2 < 0.08) {
+            const pull = Math.min(0.018, 0.0016 / Math.max(0.008, bestD2));
+            const dirX = bestPx - wx;
+            const dirZ = bestPz - wz;
+            const len = Math.max(0.001, Math.hypot(dirX, dirZ));
+            lx = Math.max(-0.105, Math.min(0.105, b.x + (dirX / len) * pull));
+            lz = Math.max(-0.078, Math.min(0.078, b.z + (dirZ / len) * pull));
+          }
+        }
+        data.dummy.position.set(lx, 0.016, lz);
+        data.dummy.rotation.set(0, yaw, 0);
+        data.dummy.updateMatrix();
+        data.instMesh.setMatrixAt(i, data.dummy.matrix);
+      }
+      data.instMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 6d. Ferromagnetic Attraction & Pole-Snapping (침핀·철 클립·약숟가락이 자석 극에 끌려와 달라붙음!)
+    const FERRO_ASSET_IDS = new Set(['steel_pins', 'steel_clips', 'spoon_spatula']);
+    const dipoleMap = new Map(dipoles.map((d) => [d.key, d]));
+
+    for (const inst of allManifests.values()) {
+      if (!FERRO_ASSET_IDS.has(inst.assetId)) continue;
+      const curAtt = this.attachedFerro.get(inst.instanceId);
+      if (curAtt) {
+        const mag = dipoleMap.get(curAtt.magnetKey);
+        if (!mag) {
+          this.attachedFerro.delete(inst.instanceId);
+        } else {
+          // If student manually dragged this steel object far away from the magnet, detach cleanly!
+          const distNow = Math.hypot(inst.group.position.x - mag.cx, inst.group.position.z - mag.cz);
+          if (distNow > 0.24) {
+            this.attachedFerro.delete(inst.instanceId);
+          } else {
+            // Follow the magnet smoothly as it moves across the bench!
+            inst.group.position.x = mag.cx + curAtt.offset.x;
+            inst.group.position.z = mag.cz + curAtt.offset.z;
+            continue;
+          }
         }
       }
-      if (nearestMag) {
-        const angle = Math.atan2(
-          nearestMag.group.position.x - comp.group.position.x,
-          nearestMag.group.position.z - comp.group.position.z
-        );
-        comp.group.rotation.y = THREE.MathUtils.lerp(comp.group.rotation.y, angle, Math.min(1, safeDt * 7));
+
+      // Check attraction toward nearest magnet pole within 0.56m
+      let bestPoleX = 0;
+      let bestPoleZ = 0;
+      let bestDist = 0.56;
+      let bestMag: MagnetDipole | null = null;
+      for (const m of dipoles) {
+        for (const [px, pz] of [
+          [m.nx, m.nz],
+          [m.sx, m.sz]
+        ] as const) {
+          const d = Math.hypot(px - inst.group.position.x, pz - inst.group.position.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPoleX = px;
+            bestPoleZ = pz;
+            bestMag = m;
+          }
+        }
+      }
+
+      if (bestMag) {
+        const dx = bestPoleX - inst.group.position.x;
+        const dz = bestPoleZ - inst.group.position.z;
+        const dist = Math.max(0.001, Math.hypot(dx, dz));
+        if (dist <= 0.072) {
+          // Snap onto the magnet pole with a metallic clink!
+          const snapOffset = new THREE.Vector3(
+            bestPoleX - bestMag.cx + (dx / dist) * -0.022,
+            0,
+            bestPoleZ - bestMag.cz + (dz / dist) * -0.022
+          );
+          this.attachedFerro.set(inst.instanceId, { magnetKey: bestMag.key, offset: snapOffset });
+          inst.group.position.x = bestMag.cx + snapOffset.x;
+          inst.group.position.z = bestMag.cz + snapOffset.z;
+          const lastAlert = this.magneticSnapCooldown.get(inst.instanceId) ?? 0;
+          if (elapsed - lastAlert > 2.5) {
+            this.magneticSnapCooldown.set(inst.instanceId, elapsed);
+            soundManager.play('switch');
+            this.callbacks.onAlert?.(
+              `🧲 착! [${inst.entry.name}]이(가) 자석의 자기력에 끌려 극에 달라붙었습니다!`,
+              'info'
+            );
+          }
+        } else {
+          // Inverse-square magnetic acceleration pulling the iron object smoothly across the bench!
+          const pullSpeed = Math.min(0.95, (0.042 * bestMag.strength) / (dist * dist + 0.02));
+          inst.group.position.x += (dx / dist) * pullSpeed * safeDt;
+          inst.group.position.z += (dz / dist) * pullSpeed * safeDt;
+          // Rotate pins/clips to point toward the attracting pole
+          const targetAngle = Math.atan2(-dz, dx);
+          inst.group.rotation.y = THREE.MathUtils.lerp(inst.group.rotation.y, targetAngle, Math.min(1, safeDt * 6));
+        }
       }
     }
 

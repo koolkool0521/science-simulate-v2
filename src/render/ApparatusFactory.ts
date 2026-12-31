@@ -943,6 +943,30 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
     const switchParts: THREE.Object3D[] = [];
     const plungerParts: THREE.Object3D[] = [];
     const compassNeedleParts: THREE.Object3D[] = [];
+    let compassOverlayNeedle: THREE.Group | null = null;
+    if (obj.type === 'compass') {
+      compassOverlayNeedle = new THREE.Group();
+      compassOverlayNeedle.position.set(0, 0.036, 0);
+      const nTip = new THREE.Mesh(
+        track(new THREE.ConeGeometry(0.0085, 0.036, 4)),
+        track(new THREE.MeshStandardMaterial({ color: 0xe53935, emissive: 0x5c0a0a, roughness: 0.35 }))
+      );
+      nTip.rotation.x = -Math.PI / 2;
+      nTip.position.z = -0.018;
+      const sTip = new THREE.Mesh(
+        track(new THREE.ConeGeometry(0.0085, 0.036, 4)),
+        track(new THREE.MeshStandardMaterial({ color: 0x1e88e5, roughness: 0.35 }))
+      );
+      sTip.rotation.x = Math.PI / 2;
+      sTip.position.z = 0.018;
+      const cap = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.0055, 0.0055, 0.008, 12)),
+        track(new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.7, roughness: 0.25 }))
+      );
+      compassOverlayNeedle.add(nTip, sTip, cap);
+      group.add(compassOverlayNeedle);
+      group.userData.compassNeedlePivot = compassOverlayNeedle;
+    }
 
     if (mapped) {
       loadScultaModel(
@@ -984,11 +1008,19 @@ export function createApparatusVisual(obj: LabObject): ApparatusVisual {
           p.position.y = curPlungerY;
         });
       } else if (o.type === 'compass') {
-        const targetRad = THREE.MathUtils.degToRad(o.meta.compassHeading_deg ?? 0);
-        curNeedleRad = THREE.MathUtils.lerp(curNeedleRad, targetRad, 0.12);
+        const liveRad = group.userData.liveMagneticHeadingRad as number | undefined;
+        const targetRad = liveRad !== undefined ? liveRad : THREE.MathUtils.degToRad(o.meta.compassHeading_deg ?? 0);
+        // Shortest-angle smooth magnetic damping interpolation
+        let diff = targetRad - curNeedleRad;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        curNeedleRad += diff * 0.16;
         compassNeedleParts.forEach((p) => {
           p.rotation.y = curNeedleRad;
         });
+        if (compassOverlayNeedle) {
+          compassOverlayNeedle.rotation.y = curNeedleRad;
+        }
       }
     };
   }

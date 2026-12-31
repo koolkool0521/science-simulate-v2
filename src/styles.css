@@ -1840,3 +1840,165 @@ textarea {
   background: #fff3bf;
   color: #b05a00;
 }
+
+/* ==================== 3D ELECTRICAL CIRCUIT CORNER PANEL ==================== */
+.circuit-corner-panel {
+  position: absolute;
+  left: 14px;
+  top: 64px;
+  width: min(334px, calc(100% - 28px));
+  max-height: calc(100% - 148px);
+  overflow-y: auto;
+  z-index: 16;
+  background: rgba(11, 25, 48, 0.94);
+  backdrop-filter: blur(10px);
+  border: 2.5px solid #38bdf8;
+  border-radius: 18px;
+  padding: 12px 13px;
+  color: #f8fafc;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.circuit-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: #fde047;
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid rgba(125, 211, 252, 0.28);
+}
+
+.circuit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.circuit-sec-label {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  color: #93c5fd;
+}
+
+.circuit-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.circuit-chip {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 11px;
+  border: 2px solid rgba(148, 163, 184, 0.4);
+  background: rgba(23, 44, 78, 0.92);
+  color: #e2e8f0;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.circuit-chip:hover {
+  border-color: #38bdf8;
+  transform: translateY(-1px);
+}
+
+.circuit-chip.active {
+  background: linear-gradient(180deg, #ffae34 0%, #ea7c0c 100%);
+  border-color: #fde68a;
+  color: #ffffff;
+}
+
+.circuit-chip.danger {
+  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+  border-color: #fecaca;
+  color: #ffffff;
+}
+
+.circuit-meter-box {
+  background: rgba(7, 17, 34, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.4);
+  border-radius: 14px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.circuit-meter-box.danger {
+  border-color: #ef4444;
+  background: rgba(69, 10, 10, 0.9);
+}
+
+.circuit-meter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.circuit-meter-grid > div {
+  background: rgba(22, 42, 74, 0.82);
+  border-radius: 9px;
+  padding: 5px 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.circuit-meter-grid span {
+  font-size: 11px;
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.circuit-meter-grid b {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  color: #fde047;
+}
+
+.circuit-bright-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.circuit-bright-track {
+  height: 11px;
+  border-radius: 999px;
+  background: rgba(30, 58, 95, 0.88);
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.circuit-bright-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #fde047 65%, #ffffff 100%);
+  box-shadow: 0 0 10px rgba(253, 224, 71, 0.7);
+  transition: width 0.2s ease;
+}
+
+.circuit-status-text {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fef08a;
+  line-height: 1.4;
+}
+
+.circuit-lesson-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #bae6fd;
+  line-height: 1.4;
+}

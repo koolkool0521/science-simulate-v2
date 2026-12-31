@@ -267,6 +267,38 @@
       "searchKeywords": ["horseshoe u magnet red blue"]
     },
     {
+      "id": "steel_pins",
+      "name": "침핀 세트 (자성체)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.032,
+      "searchKeywords": ["metal steel pins thumbtacks magnetism"]
+    },
+    {
+      "id": "iron_filings",
+      "name": "철가루 자기장 관찰판",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.018,
+      "searchKeywords": ["iron filings magnetic field tray physics"]
+    },
+    {
+      "id": "steel_clips",
+      "name": "철 클립 · 쇠못 세트",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.022,
+      "searchKeywords": ["steel paperclips iron nails magnet experiment"]
+    },
+    {
+      "id": "resistor_kit",
+      "name": "색띠 저항기 (10Ω)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.036,
+      "searchKeywords": ["axial ceramic resistor electronic circuit"]
+    },
+    {
       "id": "spring_scale",
       "name": "용수철저울",
       "domain": "에너지·물리",
