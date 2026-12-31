@@ -2355,3 +2355,125 @@ textarea {
   color: #fef08a;
   line-height: 1.45;
 }
+
+/* ==================== INTERACTIVE DRAG-WIRE & SKETCH CIRCUIT STUDIO ==================== */
+.circuit-studio-panel {
+  position: absolute;
+  left: 12px;
+  top: 54px;
+  width: min(540px, calc(54vw - 16px));
+  max-height: calc(100% - 118px);
+  overflow-y: auto;
+  z-index: 17;
+  background: rgba(9, 22, 44, 0.95);
+  backdrop-filter: blur(10px);
+  border: 2.5px solid #38bdf8;
+  border-radius: 18px;
+  padding: 10px 12px;
+  color: #f8fafc;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.54);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .circuit-studio-panel {
+    width: calc(100% - 24px);
+  }
+}
+
+.circuit-palette-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.circuit-pal-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border-radius: 11px;
+  border: 1.8px solid rgba(56, 189, 248, 0.45);
+  background: rgba(18, 40, 74, 0.94);
+  color: #f8fafc;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: grab;
+  transition: transform 0.1s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.circuit-pal-item:hover {
+  border-color: #fde047;
+  background: rgba(29, 64, 118, 0.96);
+  transform: translateY(-1px);
+}
+
+.circuit-pal-item small {
+  font-size: 9.5px;
+  color: #7dd3fc;
+  font-family: var(--font-body);
+}
+
+.circuit-board-wrap,
+.circuit-sketch-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.circuit-board-svg,
+.circuit-sketch-canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 500 / 270;
+  border-radius: 12px;
+  border: 2px solid rgba(125, 211, 252, 0.42);
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+
+.circuit-sketch-canvas {
+  cursor: crosshair;
+}
+
+.circuit-board-hint {
+  font-size: 11.5px;
+  color: #bae6fd;
+  text-align: center;
+  font-weight: 700;
+}
+
+.circuit-action-strip,
+.circuit-sketch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.circuit-misconception-banner {
+  background: rgba(185, 28, 28, 0.35);
+  border: 1.5px solid #f87171;
+  border-radius: 10px;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fecaca;
+  line-height: 1.4;
+}
+
+@keyframes circuitDashFlow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+.circuit-wire-active {
+  animation: circuitDashFlow 0.7s linear infinite;
+}

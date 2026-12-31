@@ -16,6 +16,7 @@ import {
   verifyAllEquationsBalanced
 } from '../core/chemistry.ts';
 import { type DisambiguationOption, parseToolChat } from '../core/commandParser.ts';
+import type { CircuitBoardState, CircuitGraphSolution } from '../core/circuitGraphSolver.ts';
 import type { CircuitCornerConfig, CircuitCornerMetrics } from '../core/circuitSim.ts';
 import type { ActiveSessionContext, StudentSessionRecord } from '../core/classroom.ts';
 import type { MistakeRecord } from '../core/diagnostics.ts';
@@ -55,6 +56,7 @@ import {
   type ReagentShelfCategory
 } from '../core/reagentCabinet.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
+import { CircuitStudioPanel } from './CircuitStudioPanel.ts';
 import { type LivingAnatomyUiActions, renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
 import { MicroscopeOverlay } from './MicroscopeOverlay.ts';
 
@@ -84,6 +86,9 @@ export interface ManifestUiActions {
 export interface CircuitCornerUiActions {
   getConfig: () => CircuitCornerConfig;
   getMetrics: () => CircuitCornerMetrics;
+  getBoardState: () => CircuitBoardState;
+  getBoardSolution: () => CircuitGraphSolution;
+  onSetBoardState: (board: CircuitBoardState, noteKo?: string) => void;
   onUpdateConfig: (patch: Partial<CircuitCornerConfig>) => void;
   onFocusCircuitCorner: () => void;
   onSpawnMagnetKit: () => void;
@@ -208,6 +213,7 @@ export class HudController {
   private benchLeftDrawerOpen = false;
   private benchRightDrawerOpen = false;
   private circuitCornerOpen = false;
+  private circuitStudio: CircuitStudioPanel | null = null;
   private microscopeOverlay: MicroscopeOverlay;
   private astroLeftDrawerOpen = false;
   private astroRightDrawerOpen = false;
@@ -1316,10 +1322,7 @@ export class HudController {
 
         const circuitCornerDockHtml =
           this.circuitCornerOpen && this.callbacks.circuitCornerActions
-            ? this.renderCircuitCornerDockHtml(
-                this.callbacks.circuitCornerActions.getConfig(),
-                this.callbacks.circuitCornerActions.getMetrics()
-              )
+            ? this.ensureCircuitStudio().renderHtml()
             : '';
 
         advSlot.innerHTML = `
@@ -1384,7 +1387,7 @@ export class HudController {
         advSlot.querySelector('#btn-adv-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
         advSlot.querySelector('#btn-adv-fab-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
         if (this.circuitCornerOpen && this.callbacks.circuitCornerActions) {
-          this.bindCircuitCornerDockEvents(advSlot, state);
+          this.ensureCircuitStudio().bindEvents(advSlot, () => this.renderTelemetryAndOverlay(state));
         }
 
         // Smooth 360-degree touch & mouse virtual analog thumbstick!
@@ -1522,133 +1525,37 @@ export class HudController {
     plannedEl.innerHTML = '';
   }
 
-  private renderCircuitCornerDockHtml(cfg: CircuitCornerConfig, m: CircuitCornerMetrics): string {
-    const brightPct = Math.min(100, Math.round((m.bulbBrightness_pct / 150) * 100));
-    const rText = Number.isFinite(m.totalResistance_Ohm) ? `${m.totalResistance_Ohm.toFixed(1)} Ω` : '∞ (끊김)';
-    return `
-      <div class="circuit-corner-panel" id="circuit-corner-panel" role="region" aria-label="전기회로 실험 코너 조작판">
-        <div class="circuit-panel-head">
-          <span>⚡ 전기회로 실험 코너</span>
-          <button type="button" class="btn sm" id="btn-close-circuit-corner" style="padding:3px 10px;min-height:30px">✕ 닫기</button>
-        </div>
-
-        <div class="circuit-section">
-          <div class="circuit-sec-label">🔋 건전지 개수 (1.5V/개) · 연결 방식</div>
-          <div class="circuit-btn-row">
-            ${([1, 2, 3, 4] as const)
-              .map(
-                (n) =>
-                  `<button type="button" class="circuit-chip ${cfg.batteryCount === n ? 'active' : ''}" data-cc-bat="${n}">${n}개 (${
-                    cfg.batteryConnection === 'series' ? (n * 1.5).toFixed(1) : '1.5'
-                  }V)</button>`
-              )
-              .join('')}
-          </div>
-          <div class="circuit-btn-row" style="margin-top:5px">
-            <button type="button" class="circuit-chip ${cfg.batteryConnection === 'series' ? 'active' : ''}" data-cc-bconn="series">🔗 직렬 (밝아짐↑)</button>
-            <button type="button" class="circuit-chip ${cfg.batteryConnection === 'parallel' ? 'active' : ''}" data-cc-bconn="parallel">🪜 병렬 (오래감)</button>
-            <button type="button" class="circuit-chip ${cfg.polarityReversed ? 'active' : ''}" id="btn-cc-polarity">🔄 +- 반전</button>
-          </div>
-        </div>
-
-        <div class="circuit-section">
-          <div class="circuit-sec-label">🎚️ 저항기 연결 (전류 조절)</div>
-          <div class="circuit-btn-row">
-            ${([0, 5, 10, 20, 50] as const)
-              .map(
-                (ohm) =>
-                  `<button type="button" class="circuit-chip ${cfg.resistorOhm === ohm ? 'active' : ''}" data-cc-res="${ohm}">${
-                    ohm === 0 ? '없음(0Ω)' : `${ohm}Ω`
-                  }</button>`
-              )
-              .join('')}
-          </div>
-        </div>
-
-        <div class="circuit-section">
-          <div class="circuit-sec-label">💡 전구 · ⚙️ 모터 · 🔘 스위치</div>
-          <div class="circuit-btn-row">
-            <button type="button" class="circuit-chip ${cfg.hasBulb ? 'active' : ''}" id="btn-cc-bulb">💡 전구 ${cfg.hasBulb ? 'ON' : 'OFF'}</button>
-            ${
-              cfg.hasBulb
-                ? `<button type="button" class="circuit-chip ${cfg.bulbCount === 2 ? 'active' : ''}" id="btn-cc-bulb-cnt">${cfg.bulbCount}개</button>
-                   ${
-                     cfg.bulbCount === 2
-                       ? `<button type="button" class="circuit-chip active" id="btn-cc-bulb-conn">${cfg.bulbConnection === 'series' ? '전구 직렬' : '전구 병렬'}</button>`
-                       : ''
-                   }`
-                : ''
-            }
-            <button type="button" class="circuit-chip ${cfg.hasMotor ? 'active' : ''}" id="btn-cc-motor">⚙️ 모터 ${cfg.hasMotor ? 'ON' : 'OFF'}</button>
-            <button type="button" class="circuit-chip ${cfg.switchClosed ? 'active' : 'danger'}" id="btn-cc-switch">🔘 스위치 ${cfg.switchClosed ? '닫힘(ON)' : '열림(OFF)'}</button>
-          </div>
-        </div>
-
-        <div class="circuit-meter-box ${m.isShortCircuit ? 'danger' : ''}">
-          <div class="circuit-meter-grid">
-            <div><span>전압</span><b>${m.totalVoltage_V.toFixed(1)} V</b></div>
-            <div><span>저항</span><b>${rText}</b></div>
-            <div><span>전류</span><b>${m.totalCurrent_A.toFixed(2)} A</b></div>
-            <div><span>모터</span><b>${m.motorRpm} RPM</b></div>
-          </div>
-          <div class="circuit-bright-row">
-            <span>💡 전구 밝기 <b>${m.bulbBrightness_pct}%</b></span>
-            <div class="circuit-bright-track">
-              <div class="circuit-bright-fill" style="width:${brightPct}%"></div>
-            </div>
-          </div>
-          <div class="circuit-status-text">${m.statusKo}</div>
-          <div class="circuit-lesson-text">📌 ${m.lessonKo}</div>
-        </div>
-      </div>
-    `;
-  }
-
-  private bindCircuitCornerDockEvents(container: Element, state: RoomState): void {
-    const actions = this.callbacks.circuitCornerActions;
-    if (!actions) return;
-    const apply = (patch: Partial<CircuitCornerConfig>) => {
-      actions.onUpdateConfig(patch);
-      this.renderTelemetryAndOverlay(state);
-    };
-    container.querySelector('#btn-close-circuit-corner')?.addEventListener('click', () => {
-      this.circuitCornerOpen = false;
-      soundManager.play('click');
-      this.renderTelemetryAndOverlay(state);
-    });
-    container.querySelectorAll('[data-cc-bat]').forEach((b) => {
-      b.addEventListener('click', () => {
-        apply({ batteryCount: Number(b.getAttribute('data-cc-bat')) as 1 | 2 | 3 | 4 });
+  private ensureCircuitStudio(): CircuitStudioPanel {
+    if (!this.circuitStudio) {
+      this.circuitStudio = new CircuitStudioPanel({
+        getBoardState: () =>
+          this.callbacks.circuitCornerActions?.getBoardState() ?? { components: [], wires: [] },
+        getBoardSolution: () =>
+          this.callbacks.circuitCornerActions?.getBoardSolution() ?? {
+            compMetrics: {},
+            wireCurrents: {},
+            totalBatteryCurrent_A: 0,
+            maxBulbBrightness_pct: 0,
+            maxMotorRpm: 0,
+            activeWireCount: 0,
+            isShortCircuit: false,
+            hasLitBulb: false,
+            hasSpinningMotor: false,
+            misconceptionKo: null,
+            statusKo: '',
+            lessonKo: ''
+          },
+        onBoardChanged: (nextBoard, noteKo) => {
+          this.callbacks.circuitCornerActions?.onSetBoardState(nextBoard, noteKo);
+        },
+        onClose: () => {
+          this.circuitCornerOpen = false;
+          soundManager.play('click');
+          this.callbacks.onResetCamera();
+        }
       });
-    });
-    container.querySelectorAll('[data-cc-bconn]').forEach((b) => {
-      b.addEventListener('click', () => {
-        apply({ batteryConnection: b.getAttribute('data-cc-bconn') as 'series' | 'parallel' });
-      });
-    });
-    container.querySelector('#btn-cc-polarity')?.addEventListener('click', () => {
-      apply({ polarityReversed: !actions.getConfig().polarityReversed });
-    });
-    container.querySelectorAll('[data-cc-res]').forEach((b) => {
-      b.addEventListener('click', () => {
-        apply({ resistorOhm: Number(b.getAttribute('data-cc-res')) as 0 | 5 | 10 | 20 | 50 });
-      });
-    });
-    container.querySelector('#btn-cc-bulb')?.addEventListener('click', () => {
-      apply({ hasBulb: !actions.getConfig().hasBulb });
-    });
-    container.querySelector('#btn-cc-bulb-cnt')?.addEventListener('click', () => {
-      apply({ bulbCount: actions.getConfig().bulbCount === 1 ? 2 : 1 });
-    });
-    container.querySelector('#btn-cc-bulb-conn')?.addEventListener('click', () => {
-      apply({ bulbConnection: actions.getConfig().bulbConnection === 'series' ? 'parallel' : 'series' });
-    });
-    container.querySelector('#btn-cc-motor')?.addEventListener('click', () => {
-      apply({ hasMotor: !actions.getConfig().hasMotor });
-    });
-    container.querySelector('#btn-cc-switch')?.addEventListener('click', () => {
-      apply({ switchClosed: !actions.getConfig().switchClosed });
-    });
+    }
+    return this.circuitStudio;
   }
 
   private renderManifestDrawerCard(): string {

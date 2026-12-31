@@ -711,6 +711,35 @@ const hud = new HudController(appRoot, {
         statusKo: '회로가 정상 작동 중입니다.',
         lessonKo: '건전지·저항·모터·전구를 조합해 보세요.'
       },
+    getBoardState: () => sceneA?.getCircuitBoardState() ?? { components: [], wires: [] },
+    getBoardSolution: () =>
+      sceneA?.getCircuitBoardSolution() ?? {
+        compMetrics: {},
+        wireCurrents: {},
+        totalBatteryCurrent_A: 0,
+        maxBulbBrightness_pct: 0,
+        maxMotorRpm: 0,
+        activeWireCount: 0,
+        isShortCircuit: false,
+        hasLitBulb: false,
+        hasSpinningMotor: false,
+        misconceptionKo: null,
+        statusKo: '',
+        lessonKo: ''
+      },
+    onSetBoardState: (board, noteKo) => {
+      const sol = sceneA?.setCircuitBoardState(board);
+      if (sol?.isShortCircuit) {
+        soundManager.play('warning');
+      }
+      if (noteKo) {
+        engineA.recordExternalEvent({
+          code: sol?.isShortCircuit ? 'CIRCUIT_SHORT' : 'CIRCUIT_BOARD',
+          messageKo: noteKo,
+          severity: sol?.isShortCircuit ? 'warning' : 'info'
+        });
+      }
+    },
     onUpdateConfig: (patch) => {
       const m = sceneA?.updateCircuitCornerConfig(patch);
       if (m?.isShortCircuit || m?.isOverheated) {

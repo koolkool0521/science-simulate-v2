@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { AppSettings, LightingPreset } from '../core/settingsStore.ts';
+import type { CircuitBoardState, CircuitGraphSolution } from '../core/circuitGraphSolver.ts';
 import type { CircuitCornerConfig, CircuitCornerMetrics } from '../core/circuitSim.ts';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
@@ -837,6 +838,28 @@ export class LabSceneManager {
     return this.circuitCorner.getMetrics();
   }
 
+  getCircuitBoardState(): CircuitBoardState {
+    return this.circuitCorner.getBoardState();
+  }
+
+  getCircuitBoardSolution(): CircuitGraphSolution {
+    return this.circuitCorner.getBoardSolution();
+  }
+
+  setCircuitBoardState(board: CircuitBoardState): CircuitGraphSolution {
+    const sol = this.circuitCorner.setBoardState(board);
+    this.spawnBurst(
+      new THREE.Vector3(
+        CircuitCorner3D.BOARD_WORLD_POS.x,
+        TABLE_TOP_Y + 0.14,
+        CircuitCorner3D.BOARD_WORLD_POS.z
+      ),
+      sol.isShortCircuit ? 0xff4500 : sol.hasLitBulb || sol.hasSpinningMotor ? 0xfde047 : 0x38bdf8,
+      sol.isShortCircuit ? 26 : 12
+    );
+    return sol;
+  }
+
   updateCircuitCornerConfig(patch: Partial<CircuitCornerConfig>): CircuitCornerMetrics {
     const metrics = this.circuitCorner.updateConfig(patch);
     this.spawnBurst(
@@ -856,9 +879,9 @@ export class LabSceneManager {
       this.setExploreMode(false);
     }
     const bp = CircuitCorner3D.BOARD_WORLD_POS;
-    // Slight leftward target shift so the dedicated 3D circuit desk sits cleanly right of the floating control dock
-    this.controls.target.set(bp.x - 0.16, bp.y + 0.07, bp.z + 0.02);
-    this.camera.position.set(bp.x - 0.12, bp.y + 0.74, bp.z + 0.96);
+    // Frame the dedicated 3D circuit desk cleanly on the right side next to the interactive drag-wire / sketch studio!
+    this.controls.target.set(bp.x - 0.24, bp.y + 0.06, bp.z + 0.02);
+    this.camera.position.set(bp.x - 0.20, bp.y + 0.78, bp.z + 1.04);
     this.controls.update();
   }
 

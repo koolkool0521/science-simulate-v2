@@ -22,6 +22,14 @@ import {
 import { ClassroomStore } from '../src/core/classroom.ts';
 import { DEFAULT_CIRCUIT_CONFIG, solveCircuitCorner } from '../src/core/circuitSim.ts';
 import {
+  createPresetCircuitBoard,
+  solveCircuitGraph
+} from '../src/core/circuitGraphSolver.ts';
+import {
+  generateDemoSketchStrokes,
+  recognizeSketchToCircuit
+} from '../src/core/sketchCircuitParser.ts';
+import {
   createDefaultMicroscopeState,
   evaluateMicroscopeOptics,
   MICROSCOPE_SPECIMENS
@@ -1087,6 +1095,68 @@ test('E10: Optical Microscope coarse/fine focus + 8 specimen textures + Wind car
   const evShielded = evaluateWindOnTarget(blower, exposedPaper, [heavyScale]);
   assert.equal(evShielded.status, 'shielded_safe');
   assert.equal(evShielded.shieldedByLabelKo, '전자저울');
+});
+
+// 25. Real MNA Circuit Graph Solver (Separated +/- Terminals, Misconception Checks) & Hand-Drawn Sketch-to-Circuit
+test('E11: MNA drag-wire circuit solver (+/- separation, series>parallel, opposing cancel, short) & sketch-to-circuit', () => {
+  // 1. 2 Series batteries > 1 battery > 2 parallel batteries matches 1 battery brightness!
+  const b1 = createPresetCircuitBoard('basic_series');
+  const b2s = createPresetCircuitBoard('two_batteries_series');
+  const b2p = createPresetCircuitBoard('two_batteries_parallel');
+  const s1 = solveCircuitGraph(b1);
+  const s2s = solveCircuitGraph(b2s);
+  const s2p = solveCircuitGraph(b2p);
+
+  assert.equal(s1.hasLitBulb, true);
+  assert.equal(s2s.hasLitBulb, true);
+  assert.equal(s2p.hasLitBulb, true);
+  assert.ok(s2s.maxBulbBrightness_pct > s1.maxBulbBrightness_pct, '2 series cells must shine brighter than 1 cell');
+  assert.ok(s2s.maxMotorRpm > s1.maxMotorRpm, '2 series cells must spin motor faster than 1 cell');
+
+  // 2. Single-terminal battery misconception detection!
+  const singleTerm = solveCircuitGraph({
+    components: [
+      { id: 'b1', type: 'battery', labelKo: '전지', x: 0.3, y: 0.7, rotationDeg: 0 },
+      { id: 'l1', type: 'bulb', labelKo: '전구', x: 0.7, y: 0.3, rotationDeg: 0 }
+    ],
+    wires: [{ id: 'w1', fromCompId: 'b1', fromTerm: 'pos', toCompId: 'l1', toTerm: 'pos', colorHex: '#ef4444' }]
+  });
+  assert.equal(singleTerm.hasLitBulb, false);
+  assert.ok(singleTerm.misconceptionKo && singleTerm.misconceptionKo.includes('한쪽 극만'));
+
+  // 3. Direct short circuit (+ wired straight to -) triggers short-circuit safety warning!
+  const directShort = solveCircuitGraph({
+    components: [{ id: 'b1', type: 'battery', labelKo: '전지', x: 0.5, y: 0.5, rotationDeg: 0 }],
+    wires: [{ id: 'w1', fromCompId: 'b1', fromTerm: 'pos', toCompId: 'b1', toTerm: 'neg', colorHex: '#ef4444' }]
+  });
+  assert.equal(directShort.isShortCircuit, true);
+
+  // 4. Opposing batteries (+ connected to + in series) cancel voltage to 0V and warn misconception!
+  const opposing = solveCircuitGraph({
+    components: [
+      { id: 'b1', type: 'battery', labelKo: '전지1', x: 0.25, y: 0.7, rotationDeg: 0 },
+      { id: 'b2', type: 'battery', labelKo: '전지2', x: 0.55, y: 0.7, rotationDeg: 180 },
+      { id: 'l1', type: 'bulb', labelKo: '전구', x: 0.5, y: 0.3, rotationDeg: 0 }
+    ],
+    wires: [
+      { id: 'w1', fromCompId: 'b1', fromTerm: 'pos', toCompId: 'b2', toTerm: 'pos', colorHex: '#ef4444' },
+      { id: 'w2', fromCompId: 'b2', fromTerm: 'neg', toCompId: 'l1', toTerm: 'pos', colorHex: '#38bdf8' },
+      { id: 'w3', fromCompId: 'l1', fromTerm: 'neg', toCompId: 'b1', toTerm: 'neg', colorHex: '#1e293b' }
+    ]
+  });
+  assert.equal(opposing.hasLitBulb, false);
+  assert.ok(opposing.misconceptionKo && opposing.misconceptionKo.includes('상쇄'));
+
+  // 5. Hand-drawn Sketch-to-Circuit recognizes parallel-bar Battery + Circle Bulb + Zigzag Resistor + Wires into a working lit circuit!
+  const resStrokes = generateDemoSketchStrokes('resistor_loop');
+  const rec = recognizeSketchToCircuit(resStrokes);
+  assert.equal(rec.recognizedCounts.battery, 1);
+  assert.equal(rec.recognizedCounts.bulb, 1);
+  assert.equal(rec.recognizedCounts.resistor, 1);
+  assert.ok(rec.wireCount >= 3);
+  const solvedSketch = solveCircuitGraph(rec.board);
+  assert.equal(solvedSketch.hasLitBulb, true, 'Hand-drawn resistor loop sketch must solve into a working lit bulb!');
+  assert.equal(solvedSketch.isShortCircuit, false);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);
