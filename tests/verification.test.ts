@@ -21,6 +21,11 @@ import {
 } from '../src/core/chemistry.ts';
 import { ClassroomStore } from '../src/core/classroom.ts';
 import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.ts';
+import {
+  equatorialToKoreaAltAz,
+  getVisibleKoreaConstellations,
+  SOLAR_SYSTEM_BODIES
+} from '../src/core/solarSystemData.ts';
 import { SoundManager } from '../src/core/soundManager.ts';
 import { parseToolChat } from '../src/core/commandParser.ts';
 import {
@@ -891,6 +896,42 @@ test('E7: SettingsStore clamping/subscription/reset & SoundManager headless-safe
   sfx.play('pour');
   sfx.play('success');
   sfx.dispose();
+});
+
+// 22. Solar System 8 Planets + Sun Nano Banana Textures & Korea Night Sky (37.5°N) Spherical Astronomy
+test('E8: Solar System 8 planets + textures + curriculum cards & Korea 37.5N time-varying constellations', () => {
+  assert.equal(SOLAR_SYSTEM_BODIES.length, 9);
+  for (const body of SOLAR_SYSTEM_BODIES) {
+    assert.ok(body.keyFactsKo.length >= 3, `${body.id} must have >=3 elementary facts`);
+    const diskPath = `public${body.textureUrl}`;
+    assert.equal(fs.existsSync(diskPath), true, `Missing Nano Banana planet texture: ${diskPath}`);
+  }
+
+  // Polaris must stay fixed near Seoul latitude (37.5°N) at any month & hour!
+  for (const [m, h] of [
+    [1, 21],
+    [4, 23],
+    [7, 2],
+    [10, 20]
+  ]) {
+    const pol = equatorialToKoreaAltAz(2.53, 89.26, m, h, 37.5);
+    assert.ok(Math.abs(pol.alt_deg - 37.5) < 1.2, `Polaris alt at ${m}월 ${h}시 should be ~37.5°, got ${pol.alt_deg}`);
+  }
+
+  // Jan 21:00 KST -> Orion must be visible high in Korea's night sky
+  const janVis = getVisibleKoreaConstellations(1, 21, 37.5);
+  const orionJan = janVis.find((v) => v.def.id === 'orion');
+  assert.ok(orionJan && orionJan.centerAlt_deg > 35, 'Orion must be high in Korea Jan 21:00 sky');
+
+  // Jul 21:00 KST -> Scorpius must be visible in Korea's southern sky
+  const julVis = getVisibleKoreaConstellations(7, 21, 37.5);
+  const scorpJul = julVis.find((v) => v.def.id === 'scorpius');
+  assert.ok(scorpJul && scorpJul.centerAlt_deg > 10, 'Scorpius must be visible in Korea Jul 21:00 sky');
+
+  // Advancing Korea KST hour from 21:00 to 23:00 moves Orion westward (azimuth increases past 180°)
+  const orion21 = equatorialToKoreaAltAz(5.6, -1.2, 1, 21, 37.5);
+  const orion23 = equatorialToKoreaAltAz(5.6, -1.2, 1, 23, 37.5);
+  assert.ok(orion23.az_deg > orion21.az_deg + 20, 'Constellations must move East -> South -> West with time');
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

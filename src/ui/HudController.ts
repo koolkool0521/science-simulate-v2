@@ -25,7 +25,8 @@ import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, ke
 import { DEFAULT_APP_SETTINGS, type AppSettings, type LightingPreset } from '../core/settingsStore.ts';
 import { soundManager } from '../core/soundManager.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
-import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
+import { drawUnifiedObservatoryCanvas } from '../render/AstronomySceneManager.ts';
+import { SOLAR_SYSTEM_BODIES, type SolarBodyId } from '../core/solarSystemData.ts';
 import type {
   AssetDomain,
   AssetReadinessStatus,
@@ -178,6 +179,8 @@ export class HudController {
   private benchFullscreen = false;
   private benchLeftDrawerOpen = false;
   private benchRightDrawerOpen = false;
+  private astroLeftDrawerOpen = false;
+  private astroRightDrawerOpen = false;
   private toastTimer: number | null = null;
   private session: ActiveSessionContext = { role: 'guest' };
   private studentRecord: StudentSessionRecord | null = null;
@@ -270,6 +273,11 @@ export class HudController {
     shell.setAttribute('data-bench-fullscreen', active ? 'true' : 'false');
     shell.setAttribute('data-left-drawer', active && this.benchLeftDrawerOpen ? 'open' : 'closed');
     shell.setAttribute('data-right-drawer', active && this.benchRightDrawerOpen ? 'open' : 'closed');
+
+    const astroActive = this.currentRoomTab === 'C';
+    shell.setAttribute('data-astro-studio', astroActive ? 'true' : 'false');
+    shell.setAttribute('data-astro-left', astroActive && this.astroLeftDrawerOpen ? 'open' : 'closed');
+    shell.setAttribute('data-astro-right', astroActive && this.astroRightDrawerOpen ? 'open' : 'closed');
   }
 
   openWebStationModal(kind: WebStationKind | null): void {
@@ -298,9 +306,11 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
-    if (this.benchLeftDrawerOpen || this.benchRightDrawerOpen) {
+    if (this.benchLeftDrawerOpen || this.benchRightDrawerOpen || this.astroLeftDrawerOpen || this.astroRightDrawerOpen) {
       this.benchLeftDrawerOpen = false;
       this.benchRightDrawerOpen = false;
+      this.astroLeftDrawerOpen = false;
+      this.astroRightDrawerOpen = false;
       this.syncBenchFullscreenDom();
       return true;
     }
@@ -318,7 +328,9 @@ export class HudController {
       this.openStationModal !== null ||
       this.pendingTopicSwitchId !== null ||
       this.benchLeftDrawerOpen ||
-      this.benchRightDrawerOpen
+      this.benchRightDrawerOpen ||
+      this.astroLeftDrawerOpen ||
+      this.astroRightDrawerOpen
     );
   }
 
@@ -367,10 +379,8 @@ export class HudController {
               <div class="viewport-overlay-bar" id="viewport-bar"></div>
               <div id="planned-overlay"></div>
             </div>
-            <div class="astro-ground-strip" id="astro-ground-strip" style="display:none">
-              <canvas id="astro-sky-cv" width="320" height="126"></canvas>
-              <canvas id="astro-moon-cv" width="210" height="126"></canvas>
-              <canvas id="astro-north-cv" width="210" height="126"></canvas>
+            <div class="astro-studio-canvas-strip" id="astro-ground-strip" style="display:none">
+              <canvas id="astro-unified-canvas"></canvas>
             </div>
           </section>
           <aside class="sidebar right" id="right-panel"></aside>
@@ -441,7 +451,7 @@ export class HudController {
     this.canvasHostC.style.display = tab === 'C' ? 'block' : 'none';
     this.canvasHostB.style.display = tab === 'B' ? 'block' : 'none';
     this.canvasHostD.style.display = tab === 'D' ? 'block' : 'none';
-    this.astroGroundStrip.style.display = tab === 'C' ? 'grid' : 'none';
+    this.astroGroundStrip.style.display = tab === 'C' ? 'block' : 'none';
 
     const canUndo = tab === 'C' ? canUndoC : tab === 'B' ? canUndoB : tab === 'D' ? canUndoD : canUndoA;
     this.renderTopBar(stateA, stateC, stateB, stateD, canUndo);
@@ -453,19 +463,25 @@ export class HudController {
         stateC,
         this.callbacks.onAstroCommand,
         this.callbacks.onFocusEarth,
-        this.callbacks.onResetAstroCamera
+        this.callbacks.onResetAstroCamera,
+        () => {
+          this.astroLeftDrawerOpen = false;
+          this.syncBenchFullscreenDom();
+        }
       );
       renderAstroRightPanel(
         this.root.querySelector('#right-panel')!,
         stateC,
         this.callbacks.onAstroCommand,
-        this.callbacks.onCopySunlightToB
+        this.callbacks.onCopySunlightToB,
+        () => {
+          this.astroRightDrawerOpen = false;
+          this.syncBenchFullscreenDom();
+        }
       );
       this.renderAstroTelemetry(stateC);
-      const skyCv = this.root.querySelector('#astro-sky-cv') as HTMLCanvasElement;
-      const moonCv = this.root.querySelector('#astro-moon-cv') as HTMLCanvasElement;
-      const northCv = this.root.querySelector('#astro-north-cv') as HTMLCanvasElement;
-      drawGroundObserverCanvases(skyCv, moonCv, northCv, stateC);
+      const unifiedCv = this.root.querySelector('#astro-unified-canvas') as HTMLCanvasElement | null;
+      drawUnifiedObservatoryCanvas(unifiedCv, stateC);
     } else if (tab === 'B') {
       renderEarthLeftPanel(
         this.root.querySelector('#left-panel')!,
@@ -713,7 +729,10 @@ export class HudController {
   private renderLifeTelemetry(stateD: LifeState): void {
     const plant = evaluatePlantGrowth(stateD.expWater, stateD.expLight, stateD.plantDayIdx);
     const fw = analyzeFoodWeb(stateD.foodWebLinks);
-    const pill = this.root.querySelector('#telemetry-pill')!;
+    const pill = this.root.querySelector('#telemetry-pill') as HTMLElement;
+    pill.style.display = 'block';
+    const advSlot = this.root.querySelector('#adventure-overlay-slot');
+    if (advSlot) advSlot.innerHTML = '';
     pill.innerHTML = `
       <div><b>생명과학실 · tick ${stateD.tick}</b> (${stateD.branchId})</div>
       <div>화분: 실험 ${plant.pots[0].height_cm}cm(${plant.pots[0].leafStateKo}) / 기준 ${plant.pots[1].height_cm}cm</div>
@@ -728,7 +747,10 @@ export class HudController {
 
   private renderEarthTelemetry(stateB: EarthState): void {
     const er = computeErosionMetrics(stateB.slopeStep, stateB.flowStep, stateB.timeStep);
-    const pill = this.root.querySelector('#telemetry-pill')!;
+    const pill = this.root.querySelector('#telemetry-pill') as HTMLElement;
+    pill.style.display = 'block';
+    const advSlot = this.root.querySelector('#adventure-overlay-slot');
+    if (advSlot) advSlot.innerHTML = '';
     pill.innerHTML = `
       <div><b>지구환경실 · tick ${stateB.tick}</b> (${stateB.branchId})</div>
       <div>보존 합계: ${er.remain.toFixed(1)} + ${er.deposit.toFixed(1)} + ${er.out.toFixed(1)} = <b>100.0</b></div>
@@ -742,13 +764,142 @@ export class HudController {
   }
 
   private renderAstroTelemetry(stateC: AstronomyState): void {
-    const pill = this.root.querySelector('#telemetry-pill')!;
-    pill.innerHTML = `
-      <div><b>천체 조작실 · tick ${stateC.tick}</b> (${stateC.branchId})</div>
-      <div>축 ${stateC.axialTilt_deg.toFixed(2)}° · 공전 ${stateC.orbitAngle_deg.toFixed(0)}° · 자전 ${stateC.spinAngle_deg.toFixed(0)}°</div>
-      <div>위도 ${stateC.observerLat_deg.toFixed(0)}° · 달 이각 ${stateC.moonAngle_deg.toFixed(0)}°</div>
-      <small style="color:#a7ffeb">카메라 회전 시 달 위상·고도 불변</small>
-    `;
+    const pill = this.root.querySelector('#telemetry-pill') as HTMLElement;
+    pill.innerHTML = '';
+    pill.style.display = 'none';
+
+    const advSlot = this.root.querySelector('#adventure-overlay-slot');
+    if (advSlot) {
+      const vm = stateC.astroViewMode;
+      const hDisplay = Math.floor(stateC.koreaHour_kst);
+      const mDisplay = Math.round((stateC.koreaHour_kst % 1) * 60);
+      const sliderHrVal = stateC.koreaHour_kst < 12 ? stateC.koreaHour_kst + 24 : stateC.koreaHour_kst;
+
+      const bottomControlsHtml =
+        vm === 'solar_system'
+          ? `
+            ${SOLAR_SYSTEM_BODIES.map(
+              (b) =>
+                `<button class="astro-pill-btn ${stateC.selectedPlanetId === b.id ? 'active' : ''}" data-hud-planet="${b.id}">${b.id === 'sun' ? '☀️ ' : ''}${b.nameKo}</button>`
+            ).join('')}
+            ${
+              stateC.selectedPlanetId
+                ? '<button class="astro-pill-btn" id="hud-planet-reset" style="border-color:#38bdf8;color:#7dd3fc">🔙 태양계 전체</button>'
+                : ''
+            }
+          `
+          : vm === 'korea_sky'
+          ? `
+            <span style="color:#fde047">🇰🇷 대한민국</span>
+            <select id="hud-korea-month" style="min-height:38px;border-radius:12px;border:2px solid #38bdf8;background:#0e2444;color:#ffffff;font-family:var(--font-display);font-size:15px;padding:0 10px">
+              ${Array.from({ length: 12 }, (_, i) => i + 1)
+                .map(
+                  (mo) =>
+                    `<option value="${mo}" ${mo === stateC.koreaMonth ? 'selected' : ''}>${mo}월 (${
+                      mo >= 3 && mo <= 5 ? '봄' : mo >= 6 && mo <= 8 ? '여름' : mo >= 9 && mo <= 11 ? '가을' : '겨울'
+                    })</option>`
+                )
+                .join('')}
+            </select>
+            <span style="color:#7dd3fc;min-width:74px;text-align:center">${hDisplay}시 ${mDisplay === 0 ? '정각' : `${mDisplay}분`}</span>
+            <input type="range" class="astro-sky-slider" id="hud-korea-hour" min="18" max="30" step="0.5" value="${sliderHrVal}" aria-label="대한민국 밤하늘 시각" />
+            <button class="astro-pill-btn" id="hud-korea-step">+1시간 ▶</button>
+            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 180) < 25 ? 'active' : ''}" data-hud-az="180">남쪽</button>
+            <button class="astro-pill-btn ${stateC.koreaLookAzimuth_deg < 25 || stateC.koreaLookAzimuth_deg > 335 ? 'active' : ''}" data-hud-az="0">북쪽(북극성)</button>
+            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 90) < 25 ? 'active' : ''}" data-hud-az="90">동쪽</button>
+            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 270) < 25 ? 'active' : ''}" data-hud-az="270">서쪽</button>
+          `
+          : `
+            <button class="astro-pill-btn" id="hud-em-step">+1시간 자전</button>
+            <button class="astro-pill-btn" id="hud-em-tilt0">축 0°</button>
+            <button class="astro-pill-btn" id="hud-em-tilt23">축 23.44°</button>
+            <button class="astro-pill-btn" id="hud-em-focus">🌍 지구 확대</button>
+            <button class="astro-pill-btn" id="hud-em-reset">🏠 원위치</button>
+          `;
+
+      advSlot.innerHTML = `
+        <div class="astro-top-hud">
+          <button class="astro-pill-btn" id="btn-astro-left-drawer" style="border-color:#38bdf8">🎛️ 상세 조작</button>
+          <div class="astro-mode-switcher" role="tablist" aria-label="천체 관측 모드">
+            <button class="astro-mode-btn ${vm === 'solar_system' ? 'active' : ''}" data-astro-mode="solar_system">🪐 태양계 8행성</button>
+            <button class="astro-mode-btn ${vm === 'korea_sky' ? 'active' : ''}" data-astro-mode="korea_sky">🇰🇷 대한민국 밤하늘 별자리</button>
+            <button class="astro-mode-btn ${vm === 'earth_moon' ? 'active' : ''}" data-astro-mode="earth_moon">🌍 계절·달·그림자</button>
+          </div>
+          <button class="astro-pill-btn" id="btn-astro-right-drawer" style="border-color:#fde047;color:#fde68a">📝 해설 · 관찰노트</button>
+        </div>
+        <div class="astro-bottom-dock">
+          ${bottomControlsHtml}
+        </div>
+      `;
+
+      advSlot.querySelector('#btn-astro-left-drawer')?.addEventListener('click', () => {
+        this.astroLeftDrawerOpen = !this.astroLeftDrawerOpen;
+        if (this.astroLeftDrawerOpen) this.astroRightDrawerOpen = false;
+        this.syncBenchFullscreenDom();
+        soundManager.play('click');
+      });
+      advSlot.querySelector('#btn-astro-right-drawer')?.addEventListener('click', () => {
+        this.astroRightDrawerOpen = !this.astroRightDrawerOpen;
+        if (this.astroRightDrawerOpen) this.astroLeftDrawerOpen = false;
+        this.syncBenchFullscreenDom();
+        soundManager.play('click');
+      });
+      advSlot.querySelectorAll('[data-astro-mode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const nextMode = b.getAttribute('data-astro-mode') as AstronomyState['astroViewMode'];
+          this.callbacks.onAstroCommand({ action: 'set_astro_view', viewMode: nextMode });
+        });
+      });
+      advSlot.querySelectorAll('[data-hud-planet]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const pid = b.getAttribute('data-hud-planet') as SolarBodyId;
+          soundManager.play('zoom');
+          this.callbacks.onAstroCommand({ action: 'select_planet', planetId: pid });
+        });
+      });
+      advSlot.querySelector('#hud-planet-reset')?.addEventListener('click', () => {
+        soundManager.play('click');
+        this.callbacks.onAstroCommand({ action: 'select_planet', planetId: null });
+      });
+      advSlot.querySelector('#hud-korea-month')?.addEventListener('change', (e) => {
+        this.callbacks.onAstroCommand({
+          action: 'set_korea_sky',
+          month: Number((e.target as HTMLSelectElement).value)
+        });
+      });
+      advSlot.querySelector('#hud-korea-hour')?.addEventListener('input', (e) => {
+        this.callbacks.onAstroCommand({
+          action: 'set_korea_sky',
+          hour_kst: Number((e.target as HTMLInputElement).value) % 24
+        });
+      });
+      advSlot.querySelector('#hud-korea-step')?.addEventListener('click', () => {
+        this.callbacks.onAstroCommand({
+          action: 'set_korea_sky',
+          hour_kst: (stateC.koreaHour_kst + 1) % 24
+        });
+      });
+      advSlot.querySelectorAll('[data-hud-az]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.callbacks.onAstroCommand({
+            action: 'set_korea_sky',
+            azimuth_deg: Number(b.getAttribute('data-hud-az'))
+          });
+        });
+      });
+      advSlot.querySelector('#hud-em-step')?.addEventListener('click', () => {
+        this.callbacks.onAstroCommand({ action: 'step_time', deltaSpin_deg: 15 });
+      });
+      advSlot.querySelector('#hud-em-tilt0')?.addEventListener('click', () => {
+        this.callbacks.onAstroCommand({ action: 'set_tilt', value: 0 });
+      });
+      advSlot.querySelector('#hud-em-tilt23')?.addEventListener('click', () => {
+        this.callbacks.onAstroCommand({ action: 'set_tilt', value: 23.44 });
+      });
+      advSlot.querySelector('#hud-em-focus')?.addEventListener('click', () => this.callbacks.onFocusEarth());
+      advSlot.querySelector('#hud-em-reset')?.addEventListener('click', () => this.callbacks.onResetAstroCamera());
+    }
+
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = '';
     const plannedEl = this.root.querySelector('#planned-overlay')!;
@@ -1122,7 +1273,8 @@ export class HudController {
       }
     }
 
-    const pill = this.root.querySelector('#telemetry-pill')!;
+    const pill = this.root.querySelector('#telemetry-pill') as HTMLElement;
+    pill.style.display = 'block';
     const sysMass = getSystemContentsMass_g(state.objects, state.environment);
     const cart = state.objects.find((o) => o.id === 'cart-1');
     const gas = state.objects.find((o) => o.id === 'gas-1');

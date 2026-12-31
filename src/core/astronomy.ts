@@ -1,4 +1,7 @@
+import type { SolarBodyId } from './solarSystemData.ts';
 import type { LabMode } from './types.ts';
+
+export type AstroViewMode = 'solar_system' | 'korea_sky' | 'earth_moon';
 
 /**
  * Room C · Astronomy Manipulation Lab Core Engine (00_README.md § C & C_Lab.md).
@@ -31,6 +34,12 @@ export interface AstronomyState {
   northSkyHourOffset: number; // 0..24 hr for 4-2-02 Big Dipper & Cassiopeia rotation
   moonDayIndex: number; // 0..14 index in 4-2-01 date observation log
   timePaused: boolean;
+  // Enhanced Observatory modes: 3D Solar System 8 Planets + Korea Ground Night Sky (37.5°N)
+  astroViewMode: AstroViewMode;
+  selectedPlanetId: SolarBodyId | null;
+  koreaMonth: number; // 1..12
+  koreaHour_kst: number; // 0..24 (e.g. 21 = 저녁 9시)
+  koreaLookAzimuth_deg: number; // 0=N, 90=E, 180=S, 270=W
   // Observation & history logs
   observations: AstroObservation[];
   history: AstroHistoryEntry[];
@@ -134,6 +143,9 @@ export type AstroCommand =
   | { action: 'set_moon_day'; value: number }
   | { action: 'toggle_pause'; paused?: boolean }
   | { action: 'step_time'; deltaSpin_deg?: number; deltaOrbit_deg?: number }
+  | { action: 'set_astro_view'; viewMode: AstroViewMode }
+  | { action: 'select_planet'; planetId: SolarBodyId | null }
+  | { action: 'set_korea_sky'; month?: number; hour_kst?: number; azimuth_deg?: number }
   | { action: 'switch_task'; taskId: string }
   | { action: 'set_mode'; mode: LabMode }
   | { action: 'record_observation'; note: string }
@@ -398,6 +410,11 @@ export function createInitialLabCState(): AstronomyState {
     northSkyHourOffset: 0,
     moonDayIndex: 3,
     timePaused: true,
+    astroViewMode: 'solar_system',
+    selectedPlanetId: null,
+    koreaMonth: 1,
+    koreaHour_kst: 21,
+    koreaLookAzimuth_deg: 180,
     observations: [],
     history: [],
     statusLog: [
@@ -418,7 +435,8 @@ export class AstronomyEngine {
   private seqCounter = 0;
 
   constructor(initial?: AstronomyState) {
-    this.state = initial ? structuredClone(initial) : createInitialLabCState();
+    const base = createInitialLabCState();
+    this.state = initial ? { ...base, ...structuredClone(initial) } : base;
   }
 
   getState(): AstronomyState {
@@ -520,6 +538,24 @@ export class AstronomyEngine {
         }
         detail = `시간 진행 (자전 ${next.spinAngle_deg.toFixed(1)}°)`;
         break;
+      case 'set_astro_view':
+        next.astroViewMode = cmd.viewMode;
+        recordUndo = false;
+        detail = `천체 관측 모드: ${cmd.viewMode}`;
+        break;
+      case 'select_planet':
+        next.selectedPlanetId = cmd.planetId;
+        recordUndo = false;
+        detail = cmd.planetId ? `행성 확대 관찰: ${cmd.planetId}` : '태양계 전체 보기';
+        break;
+      case 'set_korea_sky':
+        if (typeof cmd.month === 'number') next.koreaMonth = Math.max(1, Math.min(12, Math.round(cmd.month)));
+        if (typeof cmd.hour_kst === 'number') next.koreaHour_kst = ((cmd.hour_kst % 24) + 24) % 24;
+        if (typeof cmd.azimuth_deg === 'number') next.koreaLookAzimuth_deg = normalizeDeg360(cmd.azimuth_deg);
+        // Keep northSkyHourOffset synchronized with Korea night clock delta from 21:00!
+        next.northSkyHourOffset = ((next.koreaHour_kst - 21) % 24 + 24) % 24;
+        detail = `대한민국 밤하늘 ${next.koreaMonth}월 ${next.koreaHour_kst.toFixed(1)}시`;
+        break;
       case 'switch_task':
         // NEVER resets astronomical state when changing task!
         next.activeTaskId = cmd.taskId;
@@ -580,7 +616,13 @@ export class AstronomyEngine {
       }
     }
 
-    if (cmd.action !== 'set_camera' && cmd.action !== 'switch_task' && cmd.action !== 'set_mode') {
+    if (
+      cmd.action !== 'set_camera' &&
+      cmd.action !== 'switch_task' &&
+      cmd.action !== 'set_mode' &&
+      cmd.action !== 'set_astro_view' &&
+      cmd.action !== 'select_planet'
+    ) {
       next.tick += 1;
     }
 

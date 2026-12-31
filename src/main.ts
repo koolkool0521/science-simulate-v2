@@ -835,6 +835,11 @@ sceneC = new AstronomySceneManager(hud.getAstroCanvasHost(), {
   },
   onCameraChange: (yaw, pitch) => {
     engineC.execute({ action: 'set_camera', yaw_deg: yaw, pitch_deg: pitch });
+  },
+  onSelectPlanet: (planetId) => {
+    soundManager.play(planetId ? 'zoom' : 'click');
+    engineC.execute({ action: 'select_planet', planetId });
+    refreshAll(false);
   }
 });
 
@@ -886,6 +891,12 @@ window.addEventListener('keydown', (e) => {
     }
     if (hud.hasAnyModalOpen()) {
       hud.closeTopModal();
+      refreshAll(false);
+      return;
+    }
+    if (activeRoomTab === 'C' && engineC.getState().selectedPlanetId) {
+      engineC.execute({ action: 'select_planet', planetId: null });
+      soundManager.play('click');
       refreshAll(false);
       return;
     }

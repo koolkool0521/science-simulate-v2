@@ -1,8 +1,23 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { type AstronomyMetrics, type AstronomyState, computeAstronomyMetrics } from '../core/astronomy.ts';
+import {
+  type AstroViewMode,
+  type AstronomyMetrics,
+  type AstronomyState,
+  computeAstronomyMetrics
+} from '../core/astronomy.ts';
 import type { AppSettings } from '../core/settingsStore.ts';
+import {
+  computeKoreaLstHours,
+  equatorialToKoreaAltAz,
+  getVisibleKoreaConstellations,
+  KOREA_CONSTELLATIONS,
+  SOLAR_BODY_BY_ID,
+  SOLAR_SYSTEM_BODIES,
+  type SolarBodyId,
+  type SolarBodyInfo
+} from '../core/solarSystemData.ts';
 import type { GraphicsQuality } from '../core/types.ts';
 
 export interface AstroSceneCallbacks {
@@ -10,73 +25,44 @@ export interface AstroSceneCallbacks {
   onDragSpin: (spinAngle_deg: number) => void;
   onDragMoon: (moonAngle_deg: number) => void;
   onCameraChange: (yaw_deg: number, pitch_deg: number) => void;
+  onSelectPlanet?: (planetId: SolarBodyId | null) => void;
 }
 
 const ORBIT_RADIUS = 2.35;
 const MOON_ORBIT_RADIUS = 0.62;
 const EARTH_RADIUS = 0.30;
 const DEG = Math.PI / 180;
+const ROUNDED_FONT = '"Jua", "Noto Sans KR", system-ui, sans-serif';
+const BODY_FONT = '"Noto Sans KR", "Jua", system-ui, sans-serif';
 
 function makeEarthTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-
-  // Deep ocean
   ctx.fillStyle = '#15547a';
   ctx.fillRect(0, 0, 512, 256);
-
-  // Subtle latitude/longitude grid
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= 512; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 256);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= 256; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(512, y);
-    ctx.stroke();
-  }
-  // Equator highlight
-  ctx.strokeStyle = 'rgba(255, 224, 130, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(0, 128);
-  ctx.lineTo(512, 128);
-  ctx.stroke();
-
-  // Stylized recognizable continents
   ctx.fillStyle = '#3b9b6a';
   const blobs: Array<[number, number, number, number]> = [
-    [95, 78, 52, 34], // North America
-    [138, 165, 30, 44], // South America
-    [255, 72, 42, 26], // Europe
-    [262, 140, 38, 46], // Africa
-    [345, 78, 72, 38], // Asia
-    [408, 172, 32, 22] // Australia
+    [95, 78, 52, 34],
+    [138, 165, 30, 44],
+    [255, 72, 42, 26],
+    [262, 140, 38, 46],
+    [345, 78, 72, 38],
+    [408, 172, 32, 22]
   ];
   for (const [cx, cy, rx, ry] of blobs) {
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  // Highlight Korea peninsula (~127°E -> x ≈ 436, 35-38°N -> y ≈ 76)
   ctx.fillStyle = '#ffb74d';
   ctx.beginPath();
   ctx.ellipse(412, 78, 6, 11, 0.12, 0, Math.PI * 2);
   ctx.fill();
-
-  // Polar ice caps
   ctx.fillStyle = '#e8f4f8';
   ctx.fillRect(0, 0, 512, 14);
   ctx.fillRect(0, 242, 512, 14);
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -90,8 +76,8 @@ function makeMoonTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#cfd3d8';
   ctx.fillRect(0, 0, 256, 128);
   for (let i = 0; i < 42; i++) {
-    const x = (i * 53 + 19) % 240 + 8;
-    const y = (i * 37 + 13) % 108 + 10;
+    const x = ((i * 53 + 19) % 240) + 8;
+    const y = ((i * 37 + 13) % 108) + 10;
     const r = 3 + (i % 6) * 2.1;
     ctx.fillStyle = i % 3 === 0 ? 'rgba(95,102,112,0.45)' : 'rgba(155,160,168,0.42)';
     ctx.beginPath();
@@ -103,27 +89,67 @@ function makeMoonTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeLabelSprite(text: string, color = '#cdeeff'): THREE.Sprite {
+function makeSaturnRingTexture(isUranus = false): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
+  c.width = 512;
+  c.height = 32;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgba(10, 22, 36, 0.72)';
-  ctx.fillRect(6, 6, 244, 52);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(6, 6, 244, 52);
-  ctx.fillStyle = color;
-  ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 32);
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+  if (isUranus) {
+    grad.addColorStop(0.0, 'rgba(158, 232, 245, 0)');
+    grad.addColorStop(0.25, 'rgba(158, 232, 245, 0.25)');
+    grad.addColorStop(0.55, 'rgba(198, 246, 255, 0.48)');
+    grad.addColorStop(0.75, 'rgba(158, 232, 245, 0.18)');
+    grad.addColorStop(1.0, 'rgba(158, 232, 245, 0)');
+  } else {
+    grad.addColorStop(0.0, 'rgba(218, 198, 152, 0)');
+    grad.addColorStop(0.12, 'rgba(196, 174, 132, 0.45)');
+    grad.addColorStop(0.26, 'rgba(244, 224, 176, 0.92)');
+    grad.addColorStop(0.54, 'rgba(232, 206, 150, 0.88)');
+    grad.addColorStop(0.61, 'rgba(30, 26, 22, 0.12)'); // Cassini Division
+    grad.addColorStop(0.68, 'rgba(222, 198, 148, 0.78)');
+    grad.addColorStop(0.90, 'rgba(202, 182, 142, 0.55)');
+    grad.addColorStop(1.0, 'rgba(202, 182, 142, 0)');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 32);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
-  const sp = new THREE.Sprite(mat);
-  sp.scale.set(1.1, 0.28, 1);
+  return tex;
+}
+
+function makeRoundedLabelSprite(text: string, borderHex = '#67e8f9', bg = 'rgba(11, 23, 42, 0.86)', fontSize = 30): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 420;
+  c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 400, 76, 26);
+  ctx.fill();
+  ctx.strokeStyle = borderHex;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${fontSize}px ${ROUNDED_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 210, 50);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sp.scale.set(1.35, 0.31, 1);
   return sp;
+}
+
+interface PlanetNode {
+  info: SolarBodyInfo;
+  orbitPivot: THREE.Group;
+  tiltGroup: THREE.Group;
+  sphereMesh: THREE.Mesh;
+  hitboxMesh: THREE.Mesh;
+  labelSprite: THREE.Sprite;
+  orbitAngleRad: number;
 }
 
 export class AstronomySceneManager {
@@ -134,25 +160,50 @@ export class AstronomySceneManager {
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
   private resizeObserver: ResizeObserver;
+  private timer = new THREE.Timer();
+
+  // Root groups per AstroViewMode
+  private solarSystemGroup = new THREE.Group();
+  private koreaSkyGroup = new THREE.Group();
+  private earthMoonGroup = new THREE.Group();
+
+  // Solar system 8 planets + Sun
+  private planetNodes = new Map<SolarBodyId, PlanetNode>();
+  private solarSunPointLight!: THREE.PointLight;
+  private solarAmbientLight!: THREE.AmbientLight;
+  private activeZoomPlanetId: SolarBodyId | null = null;
+  private solarZoomLerpPos = new THREE.Vector3();
+  private solarZoomLerpTarget = new THREE.Vector3();
+  private isSolarCamTransitioning = false;
+
+  // Korea Night Sky 3D Observatory Dome (37.5°N)
+  private koreaDynamicGroup = new THREE.Group();
+  private lastKoreaKey = '';
+  private koreaTargetLookDir = new THREE.Vector3(0, 0.42, 1);
+  private koreaCamTransition = false;
+
+  // Classic Sun-Earth-Moon interactive orrery (earth_moon mode)
+  private earthOrbitGroup!: THREE.Group;
+  private earthTiltGroup!: THREE.Group;
+  private earthSpinMesh!: THREE.Mesh;
+  private observerPinGroup!: THREE.Group;
+  private moonMesh!: THREE.Mesh;
+  private orbitHandleMesh!: THREE.Mesh;
+  private sunLight!: THREE.DirectionalLight;
+  private midnightSightLine!: THREE.Line;
+  private starPoints!: THREE.Points;
+
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private eclipticPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-
-  // Scene hierarchy
-  private earthOrbitGroup: THREE.Group;
-  private earthTiltGroup: THREE.Group;
-  private earthSpinMesh: THREE.Mesh;
-  private observerPinGroup: THREE.Group;
-  private orbitHandleMesh: THREE.Mesh;
-  private moonMesh: THREE.Mesh;
-  private sunLight: THREE.DirectionalLight;
-  private midnightSightLine: THREE.Line;
-  private starPoints: THREE.Points;
-
   private dragRole: 'orbit' | 'spin' | 'moon' | null = null;
   private dragStartX = 0;
   private dragStartSpin = 0;
+  private pointerDownPos = { x: 0, y: 0 };
+
   private latestState: AstronomyState | null = null;
+  private currentViewMode: AstroViewMode = 'solar_system';
+  private paused = false;
   private lowSpec = false;
 
   constructor(container: HTMLElement, callbacks: AstroSceneCallbacks) {
@@ -160,48 +211,50 @@ export class AstronomySceneManager {
     this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x071220);
+    this.scene.background = new THREE.Color(0x050b18);
 
     const w = Math.max(container.clientWidth, 320);
     const h = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 80);
-    this.camera.position.set(0.3, 3.2, 4.9);
+    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.08, 120);
+    this.camera.position.set(0, 6.2, 10.6);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 1.8;
-    this.controls.maxDistance = 10.5;
+    this.controls.dampingFactor = 0.07;
+    this.controls.minDistance = 0.38;
+    this.controls.maxDistance = 22.0;
+    this.controls.addEventListener('start', () => {
+      this.isSolarCamTransitioning = false;
+      this.koreaCamTransition = false;
+    });
     this.controls.addEventListener('end', () => {
       const spherical = new THREE.Spherical().setFromVector3(this.camera.position);
       this.callbacks.onCameraChange((spherical.theta / DEG + 360) % 360, 90 - spherical.phi / DEG);
     });
 
-    // Subtle dark-side ambient so night hemisphere is legible without washing out terminator
-    this.scene.add(new THREE.AmbientLight(0x23384d, 0.55));
+    this.timer.connect(document);
 
-    // Parallel sunlight directional light (aligned from Sun to Earth each update)
-    this.sunLight = new THREE.DirectionalLight(0xfff6dc, 2.8);
-    this.scene.add(this.sunLight);
-    this.scene.add(this.sunLight.target);
+    // Ambient space light so night hemispheres & outer planets remain gently legible
+    this.solarAmbientLight = new THREE.AmbientLight(0x3a5272, 0.92);
+    this.scene.add(this.solarAmbientLight);
 
-    // Starfield
+    // Deep cosmic background starfield
     const starGeo = new THREE.BufferGeometry();
-    const starCount = 900;
+    const starCount = 1400;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const theta = ((i * 137.508) % 360) * DEG;
       const phi = Math.acos(1 - 2 * ((i + 0.5) / starCount));
-      const r = 18;
+      const r = 34 + (i % 7) * 1.2;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -209,57 +262,446 @@ export class AstronomySceneManager {
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     this.starPoints = new THREE.Points(
       starGeo,
-      new THREE.PointsMaterial({ color: 0xe6f3ff, size: 0.09, sizeAttenuation: true })
+      new THREE.PointsMaterial({ color: 0xe6f3ff, size: 0.14, sizeAttenuation: true })
     );
     this.scene.add(this.starPoints);
 
-    // Central Sun + Sculta watertight brass orrery pedestal underneath
+    this.buildSolarSystemMode();
+    this.buildKoreaNightSkyMode();
+    this.buildEarthMoonOrreryMode();
+
+    this.scene.add(this.solarSystemGroup, this.koreaSkyGroup, this.earthMoonGroup);
+    this.applyActiveViewMode('solar_system', true);
+
+    this.bindPointerEvents();
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+    this.renderer.setAnimationLoop(() => this.renderFrame());
+  }
+
+  // ==================== 1. 3D SOLAR SYSTEM (SUN + 8 PLANETS WITH NANO BANANA TEXTURES) ====================
+  private buildSolarSystemMode(): void {
+    const texLoader = new THREE.TextureLoader();
+
+    // Central Solar PointLight illuminating all 8 planets realistically
+    this.solarSunPointLight = new THREE.PointLight(0xfff4dc, 5.2, 42, 0.35);
+    this.solarSunPointLight.position.set(0, 0, 0);
+    this.solarSystemGroup.add(this.solarSunPointLight);
+
+    // Soft overhead space fill light for clear classroom inspection of dark sides
+    const fill = new THREE.DirectionalLight(0x9ec5ff, 0.55);
+    fill.position.set(5, 10, 8);
+    this.solarSystemGroup.add(fill);
+
+    // Initial staggered orbital angles so all 8 planets are nicely fanned out on entry!
+    const initialAnglesDeg = [0, 28, 115, 205, 310, 48, 152, 244, 332];
+
+    SOLAR_SYSTEM_BODIES.forEach((info, idx) => {
+      const orbitPivot = new THREE.Group();
+      const startRad = (initialAnglesDeg[idx] ?? idx * 45) * DEG;
+      orbitPivot.position.set(
+        Math.cos(startRad) * info.orbitRadius,
+        0,
+        -Math.sin(startRad) * info.orbitRadius
+      );
+      this.solarSystemGroup.add(orbitPivot);
+
+      // Luminous orbital path ring
+      if (info.orbitRadius > 0) {
+        const ringGeo = new THREE.RingGeometry(info.orbitRadius - 0.014, info.orbitRadius + 0.014, 128);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: info.accentHex,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.34
+        });
+        const orbitLine = new THREE.Mesh(ringGeo, ringMat);
+        orbitLine.rotation.x = -Math.PI / 2;
+        this.solarSystemGroup.add(orbitLine);
+      }
+
+      const tiltGroup = new THREE.Group();
+      tiltGroup.rotation.z = info.axialTiltDeg * DEG;
+      orbitPivot.add(tiltGroup);
+
+      const sphereGeo = new THREE.SphereGeometry(info.visualRadius, 64, 48);
+      let mat: THREE.Material;
+      if (info.id === 'sun') {
+        const sunMat = new THREE.MeshBasicMaterial({ color: 0xffd56a });
+        texLoader.load(info.textureUrl, (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          sunMat.map = tex;
+          sunMat.color.setHex(0xffffff);
+          sunMat.needsUpdate = true;
+        });
+        mat = sunMat;
+
+        // Multi-layered additive solar corona glow
+        const corona1 = new THREE.Mesh(
+          new THREE.SphereGeometry(info.visualRadius * 1.16, 32, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0xffa726,
+            transparent: true,
+            opacity: 0.24,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        const corona2 = new THREE.Mesh(
+          new THREE.SphereGeometry(info.visualRadius * 1.38, 28, 20),
+          new THREE.MeshBasicMaterial({
+            color: 0xff6f00,
+            transparent: true,
+            opacity: 0.11,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        tiltGroup.add(corona1, corona2);
+      } else {
+        const stdMat = new THREE.MeshStandardMaterial({
+          color: info.fallbackColorHex,
+          roughness: info.id === 'earth' ? 0.62 : 0.78,
+          metalness: 0.04
+        });
+        texLoader.load(info.textureUrl, (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          stdMat.map = tex;
+          stdMat.color.setHex(0xffffff);
+          stdMat.needsUpdate = true;
+        });
+        mat = stdMat;
+      }
+
+      const sphereMesh = new THREE.Mesh(sphereGeo, mat);
+      sphereMesh.userData.planetId = info.id;
+      tiltGroup.add(sphereMesh);
+
+      // Saturn & Uranus textured 3D Rings!
+      if (info.hasRing && info.ringInnerRatio && info.ringOuterRatio) {
+        const innerR = info.visualRadius * info.ringInnerRatio;
+        const outerR = info.visualRadius * info.ringOuterRatio;
+        const ringGeo = new THREE.RingGeometry(innerR, outerR, 96, 1);
+        // Remap radial UVs so 1D gradient texture runs smoothly from innerR to outerR!
+        const posAttr = ringGeo.attributes.position as THREE.BufferAttribute;
+        const uvAttr = ringGeo.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < posAttr.count; i++) {
+          const x = posAttr.getX(i);
+          const y = posAttr.getY(i);
+          const r = Math.hypot(x, y);
+          const u = (r - innerR) / Math.max(0.001, outerR - innerR);
+          uvAttr.setXY(i, u, 0.5);
+        }
+        uvAttr.needsUpdate = true;
+        const ringMat = new THREE.MeshStandardMaterial({
+          map: makeSaturnRingTexture(info.id === 'uranus'),
+          transparent: true,
+          opacity: info.id === 'uranus' ? 0.58 : 0.92,
+          side: THREE.DoubleSide,
+          roughness: 0.75,
+          depthWrite: false
+        });
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.rotation.x = Math.PI / 2;
+        tiltGroup.add(ringMesh);
+      }
+
+      // Earth mini orbiting moon visual in Solar System view
+      if (info.id === 'earth') {
+        const miniMoon = new THREE.Mesh(
+          new THREE.SphereGeometry(0.048, 20, 16),
+          new THREE.MeshStandardMaterial({ map: makeMoonTexture(), roughness: 0.9 })
+        );
+        miniMoon.position.set(0.38, 0.04, 0);
+        orbitPivot.add(miniMoon);
+      }
+
+      // Generous invisible click hitbox so even Mercury & Mars are super easy to tap on tablets!
+      const hitRadius = Math.max(info.visualRadius * 1.45, 0.34);
+      const hitboxMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(hitRadius, 14, 10),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitboxMesh.userData.planetId = info.id;
+      orbitPivot.add(hitboxMesh);
+
+      // Rounded bold Korean label badge floating gently above planet
+      const labelSprite = makeRoundedLabelSprite(
+        info.id === 'sun' ? '☀️ 태양' : `${info.orderFromSun}. ${info.nameKo}`,
+        info.accentHex,
+        'rgba(8, 18, 36, 0.88)',
+        32
+      );
+      labelSprite.position.set(0, info.visualRadius + 0.34, 0);
+      labelSprite.scale.set(1.15, 0.27, 1);
+      orbitPivot.add(labelSprite);
+
+      this.planetNodes.set(info.id, {
+        info,
+        orbitPivot,
+        tiltGroup,
+        sphereMesh,
+        hitboxMesh,
+        labelSprite,
+        orbitAngleRad: startRad
+      });
+    });
+  }
+
+  // ==================== 2. 3D KOREA NIGHT SKY OBSERVATORY DOME (37.5°N) ====================
+  private buildKoreaNightSkyMode(): void {
+    const DOME_R = 16;
+
+    // Night sky gradient hemisphere dome
+    const domeCv = document.createElement('canvas');
+    domeCv.width = 64;
+    domeCv.height = 256;
+    const dctx = domeCv.getContext('2d')!;
+    const dg = dctx.createLinearGradient(0, 0, 0, 256);
+    dg.addColorStop(0.0, '#040917');
+    dg.addColorStop(0.45, '#0b1833');
+    dg.addColorStop(0.75, '#13274d');
+    dg.addColorStop(1.0, '#1e3a5f');
+    dctx.fillStyle = dg;
+    dctx.fillRect(0, 0, 64, 256);
+    const domeTex = new THREE.CanvasTexture(domeCv);
+    domeTex.colorSpace = THREE.SRGBColorSpace;
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(DOME_R + 0.6, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshBasicMaterial({ map: domeTex, side: THREE.BackSide })
+    );
+    this.koreaSkyGroup.add(skyDome);
+
+    // Korean observatory ground disk + concentric compass circles
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(DOME_R + 0.8, 64),
+      new THREE.MeshBasicMaterial({ color: 0x0c1724 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.05;
+    this.koreaSkyGroup.add(ground);
+
+    // Subtle mountain horizon ring silhouette around Korea observatory
+    const ridgePts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 96; i++) {
+      const a = (i / 96) * Math.PI * 2;
+      const h = 0.45 + Math.sin(a * 5) * 0.25 + Math.cos(a * 11) * 0.16 + Math.sin(a * 19) * 0.08;
+      ridgePts.push(new THREE.Vector3(Math.sin(a) * (DOME_R - 0.5), h, -Math.cos(a) * (DOME_R - 0.5)));
+    }
+    const ridgeLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(ridgePts),
+      new THREE.LineBasicMaterial({ color: 0x2c4b6e, transparent: true, opacity: 0.75 })
+    );
+    this.koreaSkyGroup.add(ridgeLine);
+
+    // Altitude guide rings at 0° (Horizon), 30°, and 60°
+    for (const altDeg of [0, 30, 60]) {
+      const r = DOME_R * Math.cos(altDeg * DEG);
+      const y = DOME_R * Math.sin(altDeg * DEG);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(r, altDeg === 0 ? 0.05 : 0.018, 8, 96),
+        new THREE.MeshBasicMaterial({
+          color: altDeg === 0 ? 0x38bdf8 : 0x3b82f6,
+          transparent: true,
+          opacity: altDeg === 0 ? 0.65 : 0.22
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
+      this.koreaSkyGroup.add(ring);
+    }
+
+    // Glowing Cardinal Direction Pillars (North=0° at -Z, East=90° at +X, South=180° at +Z, West=270° at -X)
+    const cardinals: Array<{ az: number; label: string; color: string }> = [
+      { az: 0, label: '🧭 북 (N · 북극성)', color: '#fde047' },
+      { az: 90, label: '🌅 동 (E · 별 뜨는 곳)', color: '#67e8f9' },
+      { az: 180, label: '☀️ 남 (S · 계절 별자리)', color: '#fb923c' },
+      { az: 270, label: '🌇 서 (W · 별 지는 곳)', color: '#c4b5fd' }
+    ];
+    for (const c of cardinals) {
+      const rad = c.az * DEG;
+      const sp = makeRoundedLabelSprite(c.label, c.color, 'rgba(8, 20, 40, 0.92)', 28);
+      sp.position.set(Math.sin(rad) * (DOME_R - 1.6), 0.72, -Math.cos(rad) * (DOME_R - 1.6));
+      sp.scale.set(2.9, 0.66, 1);
+      this.koreaSkyGroup.add(sp);
+    }
+
+    this.koreaSkyGroup.add(this.koreaDynamicGroup);
+  }
+
+  private rebuildKoreaNightSkyStars(month: number, kstHour: number): void {
+    const key = `${month}-${kstHour.toFixed(2)}`;
+    if (key === this.lastKoreaKey) return;
+    this.lastKoreaKey = key;
+
+    // Dispose old dynamic star meshes & lines cleanly
+    while (this.koreaDynamicGroup.children.length > 0) {
+      const ch = this.koreaDynamicGroup.children[0];
+      this.koreaDynamicGroup.remove(ch);
+      ch.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+    }
+
+    const R = 14.8;
+    const altAzToVec3 = (altDeg: number, azDeg: number): THREE.Vector3 => {
+      const alt = altDeg * DEG;
+      const az = azDeg * DEG;
+      const horiz = R * Math.cos(alt);
+      return new THREE.Vector3(horiz * Math.sin(az), R * Math.sin(alt), -horiz * Math.cos(az));
+    };
+
+    for (const cDef of KOREA_CONSTELLATIONS) {
+      const starPositions: Array<{ vec: THREE.Vector3; alt: number; mag: number; nameKo?: string }> = [];
+      let visibleCount = 0;
+
+      for (const st of cDef.stars) {
+        const { alt_deg, az_deg } = equatorialToKoreaAltAz(st.ra_hr, st.dec_deg, month, kstHour, 37.5);
+        const vec = altAzToVec3(alt_deg, az_deg);
+        starPositions.push({ vec, alt: alt_deg, mag: st.mag, nameKo: st.nameKo });
+        if (alt_deg > 2) visibleCount += 1;
+      }
+
+      if (visibleCount === 0) continue;
+
+      // Constellation connecting lines
+      const linePts: THREE.Vector3[] = [];
+      for (const [a, b] of cDef.edges) {
+        const sa = starPositions[a];
+        const sb = starPositions[b];
+        if (!sa || !sb) continue;
+        if (sa.alt > -2 && sb.alt > -2) {
+          linePts.push(sa.vec, sb.vec);
+        }
+      }
+      if (linePts.length >= 2) {
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
+        const lineMat = new THREE.LineBasicMaterial({
+          color: cDef.colorHex,
+          transparent: true,
+          opacity: 0.78
+        });
+        this.koreaDynamicGroup.add(new THREE.LineSegments(lineGeo, lineMat));
+      }
+
+      // Star glowing spheres
+      let avgX = 0;
+      let avgY = 0;
+      let avgZ = 0;
+      let visPts = 0;
+      for (const sp of starPositions) {
+        if (sp.alt <= 1) continue;
+        const size = Math.max(0.11, Math.min(0.28, (3.6 - sp.mag) * 0.075));
+        const starMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(size, 12, 10),
+          new THREE.MeshBasicMaterial({
+            color: sp.nameKo === '북극성' ? 0xffe066 : sp.nameKo === '안타레스' || sp.nameKo === '베텔게우스' ? 0xff8a65 : 0xffffff
+          })
+        );
+        starMesh.position.copy(sp.vec);
+        this.koreaDynamicGroup.add(starMesh);
+
+        // Special halo ring around Polaris (fixed at 37.5° North!)
+        if (sp.nameKo === '북극성') {
+          const halo = new THREE.Mesh(
+            new THREE.RingGeometry(0.32, 0.44, 24),
+            new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide })
+          );
+          halo.position.copy(sp.vec);
+          halo.lookAt(0, 0.5, 0);
+          this.koreaDynamicGroup.add(halo);
+        }
+
+        avgX += sp.vec.x;
+        avgY += sp.vec.y;
+        avgZ += sp.vec.z;
+        visPts += 1;
+      }
+
+      // Bold rounded Korean constellation label sprite
+      if (visPts > 0) {
+        const label = makeRoundedLabelSprite(cDef.nameKo, cDef.colorHex, 'rgba(7, 17, 36, 0.88)', 30);
+        label.position.set(avgX / visPts, avgY / visPts + 0.95, avgZ / visPts);
+        label.scale.set(2.55, 0.58, 1);
+        this.koreaDynamicGroup.add(label);
+      }
+    }
+  }
+
+  // ==================== 3. CLASSIC SUN-EARTH-MOON ORRERY (EARTH_MOON MODE) ====================
+  private buildEarthMoonOrreryMode(): void {
+    const texLoader = new THREE.TextureLoader();
+
+    // Parallel sunlight directional light (aligned from Sun to Earth each update)
+    this.sunLight = new THREE.DirectionalLight(0xfff6dc, 2.8);
+    this.earthMoonGroup.add(this.sunLight);
+    this.earthMoonGroup.add(this.sunLight.target);
+
     const sunMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.46, 32, 24),
       new THREE.MeshBasicMaterial({ color: 0xffd56a })
     );
-    this.scene.add(sunMesh);
+    texLoader.load('/textures/planets/sun.jpg', (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      (sunMesh.material as THREE.MeshBasicMaterial).map = tex;
+      (sunMesh.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+      (sunMesh.material as THREE.MeshBasicMaterial).needsUpdate = true;
+    });
+    this.earthMoonGroup.add(sunMesh);
 
     const corona = new THREE.Mesh(
       new THREE.SphereGeometry(0.56, 24, 18),
       new THREE.MeshBasicMaterial({ color: 0xffa726, transparent: true, opacity: 0.22 })
     );
-    this.scene.add(corona);
+    this.earthMoonGroup.add(corona);
 
-    this.loadScultaPedestal();
+    const loader = new GLTFLoader();
+    loader.load(
+      '/models/orrery-base.glb',
+      (gltf) => {
+        const model = gltf.scene;
+        model.position.set(0, -0.82, 0);
+        this.earthMoonGroup.add(model);
+      },
+      undefined,
+      () => {}
+    );
 
-    // Circular Earth Orbit Ring
     const orbitRing = new THREE.Mesh(
       new THREE.TorusGeometry(ORBIT_RADIUS, 0.014, 12, 96),
       new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.55 })
     );
     orbitRing.rotation.x = Math.PI / 2;
-    this.scene.add(orbitRing);
+    this.earthMoonGroup.add(orbitRing);
 
-    // 4 Seasonal Constellation markers on distant outer ring (6-1-13)
     const seasons: Array<{ deg: number; label: string; color: string }> = [
-      { deg: 0, label: '봄 밤: 사자자리', color: '#ffd54f' },
-      { deg: 90, label: '여름 밤: 백조·전갈', color: '#80deea' },
-      { deg: 180, label: '가을 밤: 페가수스', color: '#ffab91' },
-      { deg: 270, label: '겨울 밤: 오리온자리', color: '#b39ddb' }
+      { deg: 0, label: '🌸 봄 밤: 사자자리', color: '#ffd54f' },
+      { deg: 90, label: '🌊 여름 밤: 백조·전갈', color: '#80deea' },
+      { deg: 180, label: '🍁 가을 밤: 페가수스', color: '#ffab91' },
+      { deg: 270, label: '❄️ 겨울 밤: 오리온자리', color: '#b39ddb' }
     ];
     for (const s of seasons) {
       const ang = s.deg * DEG;
-      const sp = makeLabelSprite(s.label, s.color);
+      const sp = makeRoundedLabelSprite(s.label, s.color, 'rgba(10, 22, 42, 0.88)', 28);
       sp.position.set(4.55 * Math.cos(ang), 0.35, -4.55 * Math.sin(ang));
-      this.scene.add(sp);
+      sp.scale.set(1.65, 0.38, 1);
+      this.earthMoonGroup.add(sp);
     }
 
-    // North Celestial Pole (Polaris) indicator
-    const polaris = makeLabelSprite('북극성 방향 (자전축 고정)', '#fff59d');
+    const polaris = makeRoundedLabelSprite('⭐ 북극성 방향 (자전축 고정)', '#fff59d', 'rgba(10, 22, 42, 0.88)', 26);
     polaris.position.set(0, 2.7, 0);
-    this.scene.add(polaris);
+    polaris.scale.set(1.85, 0.42, 1);
+    this.earthMoonGroup.add(polaris);
 
-    // Earth Orbit Group (translates along orbit; does NOT rotate inertial axial tilt!)
     this.earthOrbitGroup = new THREE.Group();
-    this.scene.add(this.earthOrbitGroup);
+    this.earthMoonGroup.add(this.earthOrbitGroup);
 
-    // Orbit Grab Handle (drag along orbit ring -> changes orbitAngle_deg ONLY)
     this.orbitHandleMesh = new THREE.Mesh(
       new THREE.TorusGeometry(0.42, 0.025, 12, 36),
       new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x006064, roughness: 0.3 })
@@ -269,11 +711,9 @@ export class AstronomySceneManager {
     this.orbitHandleMesh.userData.dragRole = 'orbit';
     this.earthOrbitGroup.add(this.orbitHandleMesh);
 
-    // Inertially Fixed Axial Tilt Group
     this.earthTiltGroup = new THREE.Group();
     this.earthOrbitGroup.add(this.earthTiltGroup);
 
-    // Axis Rod (N-S poles)
     const axisRod = new THREE.Mesh(
       new THREE.CylinderGeometry(0.012, 0.012, EARTH_RADIUS * 3.1, 12),
       new THREE.MeshStandardMaterial({ color: 0xffeb3b, emissive: 0x5d4037, metalness: 0.6, roughness: 0.3 })
@@ -287,8 +727,6 @@ export class AstronomySceneManager {
     northTip.position.y = EARTH_RADIUS * 1.62;
     this.earthTiltGroup.add(northTip);
 
-    // Spinning Earth Globe upgraded with Nano Banana photorealistic Earth albedo texture!
-    const texLoader = new THREE.TextureLoader();
     const earthMat = new THREE.MeshStandardMaterial({ map: makeEarthTexture(), roughness: 0.72, metalness: 0.05 });
     texLoader.load('/textures/earth-albedo.jpg', (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -299,7 +737,6 @@ export class AstronomySceneManager {
     this.earthSpinMesh.userData.dragRole = 'spin';
     this.earthTiltGroup.add(this.earthSpinMesh);
 
-    // Observer Latitude Pin attached to Earth surface
     this.observerPinGroup = new THREE.Group();
     const pinHead = new THREE.Mesh(
       new THREE.SphereGeometry(0.032, 12, 12),
@@ -314,7 +751,6 @@ export class AstronomySceneManager {
     this.observerPinGroup.add(pinStem, pinHead);
     this.earthSpinMesh.add(this.observerPinGroup);
 
-    // Lunar Orbit Ring around Earth
     const moonRing = new THREE.Mesh(
       new THREE.TorusGeometry(MOON_ORBIT_RADIUS, 0.008, 10, 64),
       new THREE.MeshBasicMaterial({ color: 0xb0bec5, transparent: true, opacity: 0.55 })
@@ -322,7 +758,6 @@ export class AstronomySceneManager {
     moonRing.rotation.x = Math.PI / 2;
     this.earthOrbitGroup.add(moonRing);
 
-    // Moon Sphere upgraded with Nano Banana photorealistic lunar surface texture!
     const moonMat = new THREE.MeshStandardMaterial({ map: makeMoonTexture(), roughness: 0.9, metalness: 0.0 });
     texLoader.load('/textures/moon-surface.jpg', (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -333,7 +768,6 @@ export class AstronomySceneManager {
     this.moonMesh.userData.dragRole = 'moon';
     this.earthOrbitGroup.add(this.moonMesh);
 
-    // Midnight anti-solar sightline (from Earth outward away from Sun toward midnight constellation)
     const sightGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(1.4, 0, 0)
@@ -342,29 +776,67 @@ export class AstronomySceneManager {
       sightGeo,
       new THREE.LineBasicMaterial({ color: 0xce93d8, transparent: true, opacity: 0.75 })
     );
-    this.scene.add(this.midnightSightLine);
-
-    this.bindPointerEvents();
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
-    this.resizeObserver.observe(container);
-    this.renderer.setAnimationLoop(() => this.renderFrame());
+    this.earthMoonGroup.add(this.midnightSightLine);
   }
 
-  private loadScultaPedestal(): void {
-    const loader = new GLTFLoader();
-    loader.load(
-      '/models/orrery-base.glb',
-      (gltf) => {
-        const model = gltf.scene;
-        // Sculta exports glTF 2.0 Y-up meters (min.y === 0)
-        model.position.set(0, -0.82, 0);
-        this.scene.add(model);
-      },
-      undefined,
-      () => {
-        // Silent fallback if GLB is unavailable in non-server environments
-      }
-    );
+  private applyActiveViewMode(mode: AstroViewMode, forceCameraReset = false): void {
+    const changed = this.currentViewMode !== mode || forceCameraReset;
+    this.currentViewMode = mode;
+
+    this.solarSystemGroup.visible = mode === 'solar_system';
+    this.koreaSkyGroup.visible = mode === 'korea_sky';
+    this.earthMoonGroup.visible = mode === 'earth_moon';
+    this.starPoints.visible = !this.lowSpec && mode !== 'korea_sky';
+
+    if (!changed) return;
+
+    this.isSolarCamTransitioning = false;
+    this.koreaCamTransition = false;
+
+    if (mode === 'solar_system') {
+      this.controls.minDistance = 0.35;
+      this.controls.maxDistance = 24.0;
+      this.camera.position.set(0, 6.2, 10.6);
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
+    } else if (mode === 'korea_sky') {
+      this.controls.minDistance = 0.25;
+      this.controls.maxDistance = 2.8;
+      const azRad = (this.latestState?.koreaLookAzimuth_deg ?? 180) * DEG;
+      this.camera.position.set(-Math.sin(azRad) * 0.85, 0.55, Math.cos(azRad) * 0.85);
+      this.controls.target.set(Math.sin(azRad) * 6.0, 2.8, -Math.cos(azRad) * 6.0);
+      this.controls.update();
+    } else {
+      this.controls.minDistance = 1.6;
+      this.controls.maxDistance = 11.5;
+      this.camera.position.set(0.3, 3.2, 4.9);
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
+    }
+  }
+
+  focusPlanet(planetId: SolarBodyId | null): void {
+    this.activeZoomPlanetId = planetId;
+    if (!planetId) {
+      this.solarZoomLerpTarget.set(0, 0, 0);
+      this.solarZoomLerpPos.set(0, 6.2, 10.6);
+      this.isSolarCamTransitioning = true;
+      return;
+    }
+    const node = this.planetNodes.get(planetId);
+    if (!node) return;
+    const p = node.orbitPivot.position;
+    const dist = Math.max(node.info.visualRadius * (node.info.hasRing ? 4.4 : 3.4), 0.72);
+    this.solarZoomLerpTarget.copy(p);
+    this.solarZoomLerpPos.set(p.x + dist * 0.62, p.y + dist * 0.42, p.z + dist * 0.88);
+    this.isSolarCamTransitioning = true;
+  }
+
+  lookAtKoreaDirection(azimuthDeg: number): void {
+    const azRad = azimuthDeg * DEG;
+    this.koreaTargetLookDir.set(Math.sin(azRad) * 6.0, 2.9, -Math.cos(azRad) * 6.0);
+    this.camera.position.set(-Math.sin(azRad) * 0.75, 0.52, Math.cos(azRad) * 0.75);
+    this.koreaCamTransition = true;
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
@@ -374,20 +846,33 @@ export class AstronomySceneManager {
       quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
     );
     this.renderer.toneMappingExposure = quality === 'high' ? 1.18 : 1.05;
-    this.starPoints.visible = !low;
+    this.starPoints.visible = !low && this.currentViewMode !== 'korea_sky';
   }
 
   setLowSpec(enabled: boolean): void {
     this.setGraphicsQuality(enabled ? 'low' : 'standard');
   }
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  applySettings(settings: AppSettings): void {
+    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
+    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
+    this.starPoints.visible = settings.particlesEnabled && !this.lowSpec && this.currentViewMode !== 'korea_sky';
+  }
+
   resetCamera(): void {
-    this.camera.position.set(0.3, 3.2, 4.9);
-    this.controls.target.set(0, 0, 0);
-    this.controls.update();
+    this.activeZoomPlanetId = null;
+    this.applyActiveViewMode(this.currentViewMode, true);
   }
 
   focusEarth(): void {
+    if (this.currentViewMode === 'solar_system') {
+      this.focusPlanet('earth');
+      return;
+    }
     const p = this.earthOrbitGroup.position;
     this.controls.target.copy(p);
     this.camera.position.set(p.x + 1.15, p.y + 0.85, p.z + 1.35);
@@ -395,42 +880,48 @@ export class AstronomySceneManager {
   }
 
   syncState(state: AstronomyState): void {
+    const prevMode = this.latestState?.astroViewMode;
+    const prevPlanet = this.latestState?.selectedPlanetId;
+    const prevAz = this.latestState?.koreaLookAzimuth_deg;
     this.latestState = state;
+
+    this.applyActiveViewMode(state.astroViewMode, prevMode !== state.astroViewMode);
+
+    if (state.astroViewMode === 'solar_system' && state.selectedPlanetId !== prevPlanet) {
+      this.focusPlanet(state.selectedPlanetId);
+    }
+
+    if (state.astroViewMode === 'korea_sky') {
+      this.rebuildKoreaNightSkyStars(state.koreaMonth, state.koreaHour_kst);
+      if (prevAz !== undefined && Math.abs(prevAz - state.koreaLookAzimuth_deg) > 0.5) {
+        this.lookAtKoreaDirection(state.koreaLookAzimuth_deg);
+      }
+    }
+
+    // Always keep Earth-Moon Orrery math synchronized
     const orbitRad = state.orbitAngle_deg * DEG;
     const tiltRad = state.axialTilt_deg * DEG;
     const latRad = state.observerLat_deg * DEG;
     const spinRad = state.spinAngle_deg * DEG;
     const moonRad = state.moonAngle_deg * DEG;
 
-    // 1. Earth position on circular orbit (0°=+X vernal equinox, 90°=-Z summer solstice)
     const ex = ORBIT_RADIUS * Math.cos(orbitRad);
     const ez = -ORBIT_RADIUS * Math.sin(orbitRad);
     this.earthOrbitGroup.position.set(ex, 0, ez);
-
-    // 2. Axial tilt direction FIXED in inertial space!
-    // At orbit=90° (Earth at -Z, Sun at +Z from Earth), tilting North pole toward +Z (+tilt around X)
-    // makes Northern Hemisphere lean directly toward the Sun at Summer Solstice!
     this.earthTiltGroup.rotation.set(tiltRad, 0, 0);
 
-    // 3. Earth spin (West-to-East counterclockwise viewed from North Pole):
-    // Align solar noon (spin=0) so observer pin faces Sun direction (-ex, -ez)!
     const sunBearingFromEarth = Math.atan2(-ez, -ex);
-    // Pin sits at local +X on globe when lat=0; rotating Y sets local meridian toward Sun + spinAngle
     this.earthSpinMesh.rotation.set(0, -sunBearingFromEarth + spinRad, 0);
 
-    // Position observer pin at observerLat_deg on Earth's surface (+X meridian)
     const pinX = EARTH_RADIUS * Math.cos(latRad);
     const pinY = EARTH_RADIUS * Math.sin(latRad);
     this.observerPinGroup.position.set(pinX, pinY, 0);
     this.observerPinGroup.rotation.set(0, 0, latRad - Math.PI / 2);
 
-    // 4. Parallel sunlight aligned strictly from Sun (0,0,0) through Earth (ex,0,ez)
     this.sunLight.position.set(-ex * 2, 0, -ez * 2);
     this.sunLight.target.position.set(ex, 0, ez);
     this.sunLight.target.updateMatrixWorld();
 
-    // 5. Moon position relative to Sun-Earth line:
-    // moonAngle = 0° -> toward Sun (New Moon); 180° -> opposite Sun (Full Moon)
     const moonWorldDir = sunBearingFromEarth - moonRad;
     this.moonMesh.position.set(
       MOON_ORBIT_RADIUS * Math.cos(moonWorldDir),
@@ -438,7 +929,6 @@ export class AstronomySceneManager {
       MOON_ORBIT_RADIUS * Math.sin(moonWorldDir)
     );
 
-    // 6. Midnight sightline pointing directly away from Sun toward seasonal constellation
     const dirX = Math.cos(orbitRad);
     const dirZ = -Math.sin(orbitRad);
     const pts = [
@@ -459,17 +949,21 @@ export class AstronomySceneManager {
 
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.updatePointer(e);
       this.raycaster.setFromCamera(this.pointer, this.camera);
-      const targets = [this.earthSpinMesh, this.orbitHandleMesh, this.moonMesh];
-      const hits = this.raycaster.intersectObjects(targets, false);
-      if (hits.length > 0) {
-        const role = hits[0].object.userData.dragRole as 'orbit' | 'spin' | 'moon';
-        this.dragRole = role;
-        this.dragStartX = e.clientX;
-        this.dragStartSpin = this.latestState?.spinAngle_deg ?? 0;
-        this.controls.enabled = false;
-        dom.setPointerCapture(e.pointerId);
+
+      if (this.currentViewMode === 'earth_moon') {
+        const targets = [this.earthSpinMesh, this.orbitHandleMesh, this.moonMesh];
+        const hits = this.raycaster.intersectObjects(targets, false);
+        if (hits.length > 0) {
+          const role = hits[0].object.userData.dragRole as 'orbit' | 'spin' | 'moon';
+          this.dragRole = role;
+          this.dragStartX = e.clientX;
+          this.dragStartSpin = this.latestState?.spinAngle_deg ?? 0;
+          this.controls.enabled = false;
+          dom.setPointerCapture(e.pointerId);
+        }
       }
     });
 
@@ -495,42 +989,92 @@ export class AstronomySceneManager {
         const ez = this.earthOrbitGroup.position.z;
         const sunBearing = Math.atan2(-ez, -ex);
         const moonBearing = Math.atan2(pt.z - ez, pt.x - ex);
-        const phaseDeg = (((sunBearing - moonBearing) / DEG) % 360 + 360) % 360;
+        const phaseDeg = ((((sunBearing - moonBearing) / DEG) % 360) + 360) % 360;
         this.callbacks.onDragMoon(phaseDeg);
       }
     });
 
     const stopDrag = (e: PointerEvent) => {
-      if (!this.dragRole) return;
-      this.dragRole = null;
-      this.controls.enabled = true;
-      try {
-        dom.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
+      if (this.dragRole) {
+        this.dragRole = null;
+        this.controls.enabled = true;
+        try {
+          dom.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      // Click-to-Zoom Planet inspection in Solar System mode!
+      if (this.currentViewMode === 'solar_system') {
+        const moveDist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+        if (moveDist < 8) {
+          this.updatePointer(e);
+          this.raycaster.setFromCamera(this.pointer, this.camera);
+          const hitTargets: THREE.Object3D[] = [];
+          for (const node of this.planetNodes.values()) {
+            hitTargets.push(node.sphereMesh, node.hitboxMesh);
+          }
+          const hits = this.raycaster.intersectObjects(hitTargets, false);
+          if (hits.length > 0) {
+            const pid = hits[0].object.userData.planetId as SolarBodyId | undefined;
+            if (pid) {
+              this.focusPlanet(pid);
+              this.callbacks.onSelectPlanet?.(pid);
+            }
+          }
+        }
       }
     };
     dom.addEventListener('pointerup', stopDrag);
     dom.addEventListener('pointercancel', stopDrag);
   }
 
-  private paused = false;
-
-  setPaused(paused: boolean): void {
-    this.paused = paused;
-  }
-
-  applySettings(settings: AppSettings): void {
-    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
-    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
-    this.starPoints.visible = settings.particlesEnabled;
-  }
-
   private renderFrame(): void {
+    this.timer.update();
     if (this.paused) {
       this.renderer.render(this.scene, this.camera);
       return;
     }
+    const dt = Math.min(0.05, this.timer.getDelta());
+
+    if (this.currentViewMode === 'solar_system') {
+      // Gently spin every planet on its own axis; orbit slowly when viewing whole solar system!
+      const orbitFactor = this.activeZoomPlanetId ? 0.0 : 0.22;
+      for (const node of this.planetNodes.values()) {
+        node.sphereMesh.rotation.y += node.info.rotationSpeed * dt * 0.55;
+        if (node.info.orbitRadius > 0 && orbitFactor > 0) {
+          node.orbitAngleRad += node.info.orbitSpeed * dt * orbitFactor;
+          node.orbitPivot.position.set(
+            Math.cos(node.orbitAngleRad) * node.info.orbitRadius,
+            0,
+            -Math.sin(node.orbitAngleRad) * node.info.orbitRadius
+          );
+        }
+        // Hide floating label on the zoomed-in planet so surface inspection is spotless!
+        node.labelSprite.visible = node.info.id !== this.activeZoomPlanetId;
+      }
+
+      if (this.isSolarCamTransitioning) {
+        const k = Math.min(1, dt * 6.5);
+        this.camera.position.lerp(this.solarZoomLerpPos, k);
+        this.controls.target.lerp(this.solarZoomLerpTarget, k);
+        if (
+          this.camera.position.distanceTo(this.solarZoomLerpPos) < 0.03 &&
+          this.controls.target.distanceTo(this.solarZoomLerpTarget) < 0.03
+        ) {
+          this.isSolarCamTransitioning = false;
+        }
+      }
+    } else if (this.currentViewMode === 'korea_sky' && this.koreaCamTransition) {
+      const k = Math.min(1, dt * 6.0);
+      this.controls.target.lerp(this.koreaTargetLookDir, k);
+      if (this.controls.target.distanceTo(this.koreaTargetLookDir) < 0.06) {
+        this.koreaCamTransition = false;
+      }
+    }
+
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
@@ -545,6 +1089,7 @@ export class AstronomySceneManager {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.timer.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.renderer.dispose();
@@ -552,205 +1097,569 @@ export class AstronomySceneManager {
   }
 }
 
+// ==================== UNIFIED HIGH-DPI PROFESSIONAL OBSERVATORY CANVAS ====================
+
+function drawCanvasPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  borderColor: string,
+  bgTop = 'rgba(13, 27, 48, 0.96)',
+  bgBot = 'rgba(8, 17, 34, 0.98)'
+): void {
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, bgTop);
+  grad.addColorStop(1, bgBot);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 18);
+  ctx.fill();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawWrappedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxW: number,
+  lineH: number,
+  maxLines = 3
+): number {
+  let curLine = '';
+  let lines = 0;
+  for (const ch of text) {
+    const test = curLine + ch;
+    if (ctx.measureText(test).width > maxW && curLine.length > 0) {
+      ctx.fillText(curLine, x, y + lines * lineH);
+      curLine = ch;
+      lines += 1;
+      if (lines >= maxLines - 1) {
+        // Fill last line cleanly with ellipsis if needed
+        let rest = curLine;
+        while (ctx.measureText(`${rest}…`).width > maxW && rest.length > 1) {
+          rest = rest.slice(0, -1);
+        }
+        ctx.fillText(rest, x, y + lines * lineH);
+        return lines + 1;
+      }
+    } else {
+      curLine = test;
+    }
+  }
+  if (curLine) {
+    ctx.fillText(curLine, x, y + lines * lineH);
+    lines += 1;
+  }
+  return lines;
+}
+
 /**
- * Synchronized Ground Observer Canvas Renderer:
- * Simultaneously draws:
- *  1) Ground sky dome + Sun + 1 m vertical gnomon stick + exact shadow (hidden at night!)
- *  2) Earth-view Moon Phase (true sunlit ∩ Earth-facing intersection, camera-invariant!)
- *  3) North Sky Star Chart (Polaris center + Big Dipper & Cassiopeia rotating counterclockwise)
+ * Unified High-DPI Professional Observatory Dashboard Canvas.
+ * Replaces fragmented HTML boxes & tiny 11px canvases with ONE crisp,
+ * canvas-partitioned dark observatory dashboard using large bold rounded Korean typography!
  */
-export function drawGroundObserverCanvases(
-  skyCanvas: HTMLCanvasElement,
-  moonCanvas: HTMLCanvasElement,
-  northCanvas: HTMLCanvasElement,
+export function drawUnifiedObservatoryCanvas(
+  canvas: HTMLCanvasElement | null,
   state: AstronomyState
 ): AstronomyMetrics {
   const m = computeAstronomyMetrics(state);
+  if (!canvas) return m;
 
-  // 1. Ground Horizon & 1 m Shadow Stick
-  const sctx = skyCanvas.getContext('2d')!;
-  const sw = skyCanvas.width;
-  const sh = skyCanvas.height;
-  sctx.clearRect(0, 0, sw, sh);
-
-  // Sky gradient depends smoothly on solar altitude
-  const grad = sctx.createLinearGradient(0, 0, 0, sh * 0.7);
-  if (m.solarAltitude_deg > 10) {
-    grad.addColorStop(0, '#1e88e5');
-    grad.addColorStop(1, '#b3e5fc');
-  } else if (m.solarAltitude_deg > -6) {
-    grad.addColorStop(0, '#283593');
-    grad.addColorStop(1, '#ffab91');
-  } else {
-    grad.addColorStop(0, '#071124');
-    grad.addColorStop(1, '#152a45');
-  }
-  sctx.fillStyle = grad;
-  sctx.fillRect(0, 0, sw, sh * 0.72);
-
-  // Ground plane
-  sctx.fillStyle = m.isDaytime ? '#5e7e63' : '#1e2c26';
-  sctx.fillRect(0, sh * 0.72, sw, sh * 0.28);
-
-  // Horizon labels (East left, South center, West right)
-  sctx.fillStyle = '#ffffff';
-  sctx.font = 'bold 12px system-ui, sans-serif';
-  sctx.fillText('동(E)', 12, sh * 0.72 - 6);
-  sctx.fillText('남(S)', sw / 2 - 14, sh * 0.72 - 6);
-  sctx.fillText('서(W)', sw - 42, sh * 0.72 - 6);
-
-  // Plot Sun if above horizon
-  if (m.isDaytime) {
-    // Map azimuth 90°(E)..180°(S)..270°(W) onto x
-    const sunX = sw / 2 + ((m.solarAzimuth_deg - 180) / 110) * (sw * 0.42);
-    const sunY = sh * 0.72 - (m.solarAltitude_deg / 90) * (sh * 0.62);
-    sctx.fillStyle = '#ffeb3b';
-    sctx.beginPath();
-    sctx.arc(Math.max(16, Math.min(sw - 16, sunX)), Math.max(16, sunY), 12, 0, Math.PI * 2);
-    sctx.fill();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(canvas.clientWidth || 960, 640);
+  const cssH = Math.max(canvas.clientHeight || 206, 188);
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
 
-  // 1 m vertical gnomon stick at center
-  const baseX = sw / 2;
-  const baseY = sh * 0.85;
-  const stickH = 38;
+  const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(dpr, dpr);
 
-  // Shadow (ONLY during daytime! Nighttime => null, NO shadow drawn!)
-  if (m.shadowLength_m !== null && m.shadowAzimuth_deg !== null) {
-    const clampedLenPx = Math.min(sw * 0.42, m.shadowLength_m * 36);
-    const dir = Math.sin((m.shadowAzimuth_deg - 180) * DEG);
-    sctx.strokeStyle = 'rgba(15, 22, 26, 0.78)';
-    sctx.lineWidth = 6;
-    sctx.beginPath();
-    sctx.moveTo(baseX, baseY);
-    sctx.lineTo(baseX + dir * clampedLenPx, baseY + 4);
-    sctx.stroke();
-  }
+  // Deep space observatory dashboard backdrop
+  const bg = ctx.createLinearGradient(0, 0, cssW, cssH);
+  bg.addColorStop(0, '#071122');
+  bg.addColorStop(0.5, '#0b1930');
+  bg.addColorStop(1, '#081326');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, cssW, cssH);
 
-  sctx.strokeStyle = '#ff5252';
-  sctx.lineWidth = 4;
-  sctx.beginPath();
-  sctx.moveTo(baseX, baseY);
-  sctx.lineTo(baseX, baseY - stickH);
-  sctx.stroke();
+  const pad = 12;
+  const gap = 12;
+  const innerH = cssH - pad * 2;
 
-  sctx.fillStyle = '#ffffff';
-  sctx.font = 'bold 12px system-ui, sans-serif';
-  sctx.fillText(
-    m.shadowLength_m === null ? '밤 · 그림자 없음' : `고도 ${m.solarAltitude_deg.toFixed(1)}° · 1m 그림자 ${m.shadowLength_m.toFixed(2)}m`,
-    10,
-    18
-  );
+  if (state.astroViewMode === 'solar_system') {
+    const p1W = Math.round((cssW - pad * 2 - gap * 2) * 0.48);
+    const p2W = Math.round((cssW - pad * 2 - gap * 2) * 0.26);
+    const p3W = cssW - pad * 2 - gap * 2 - p1W - p2W;
 
-  // 2. Earth-View Moon Phase (true sunlit ∩ Earth-facing intersection, camera-invariant!)
-  const mctx = moonCanvas.getContext('2d')!;
-  const mw = moonCanvas.width;
-  const mh = moonCanvas.height;
-  mctx.fillStyle = '#091524';
-  mctx.fillRect(0, 0, mw, mh);
+    const selBody = state.selectedPlanetId ? SOLAR_BODY_BY_ID[state.selectedPlanetId] : null;
 
-  const r = Math.min(mw, mh) * 0.34;
-  const cx = mw / 2;
-  const cy = mh / 2 - 4;
-  const phaseRad = state.moonAngle_deg * DEG;
-  const sunX = Math.sin(phaseRad);
-  const sunZ = -Math.cos(phaseRad);
+    // Zone 1: Elementary Curriculum Planet Inspector Card
+    drawCanvasPanel(ctx, pad, pad, p1W, innerH, selBody ? selBody.accentHex : '#38bdf8');
+    if (selBody) {
+      ctx.fillStyle = selBody.accentHex;
+      ctx.font = `700 20px ${ROUNDED_FONT}`;
+      ctx.fillText(`🪐 ${selBody.nameKo} (${selBody.nameEn}) · ${selBody.categoryKo}`, pad + 16, pad + 30);
 
-  for (let py = -r; py <= r; py += 2) {
-    for (let px = -r; px <= r; px += 2) {
-      const z2 = r * r - px * px - py * py;
-      if (z2 < 0) continue;
-      const pz = Math.sqrt(z2);
-      const nx = px / r;
-      const nz = pz / r;
-      const lit = nx * sunX + nz * sunZ > 0;
-      mctx.fillStyle = lit ? '#fcecc7' : '#263345';
-      mctx.fillRect(cx + px, cy + py, 2, 2);
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = `700 13px ${BODY_FONT}`;
+      ctx.fillText(
+        `${selBody.curriculumGradeKo}  |  자전 ${selBody.rotationPeriodKo}  |  공전 ${selBody.revolutionPeriodKo}  |  ${selBody.moonCountKo}`,
+        pad + 16,
+        pad + 52
+      );
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `700 15px ${BODY_FONT}`;
+      drawWrappedText(ctx, selBody.summaryKo, pad + 16, pad + 76, p1W - 32, 21, 2);
+
+      ctx.fillStyle = '#fde68a';
+      ctx.font = `700 14px ${BODY_FONT}`;
+      drawWrappedText(ctx, `★ 핵심: ${selBody.keyFactsKo[0]}`, pad + 16, pad + 124, p1W - 32, 19, 2);
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = `700 14px ${ROUNDED_FONT}`;
+      drawWrappedText(ctx, `🔎 관찰 포인트: ${selBody.observePointKo}`, pad + 16, pad + 166, p1W - 32, 18, 1);
+    } else {
+      ctx.fillStyle = '#fde047';
+      ctx.font = `700 21px ${ROUNDED_FONT}`;
+      ctx.fillText('🪐 태양계 8행성 3D 탐험 · 행성을 클릭해 확대해 보세요!', pad + 16, pad + 32);
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = `700 15px ${BODY_FONT}`;
+      drawWrappedText(
+        ctx,
+        '3D 우주 화면의 행성(수성·금성·지구·화성·목성·토성·천왕성·해왕성)이나 위 행성 버튼을 누르면 바로 확대되어 표면 무늬와 초등 5학년 교육과정 핵심 내용을 배울 수 있어요!',
+        pad + 16,
+        pad + 64,
+        p1W - 32,
+        23,
+        3
+      );
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = `700 15px ${ROUNDED_FONT}`;
+      ctx.fillText('태양에서 가까운 순서: 수성 → 금성 → 지구 → 화성 → 목성 → 토성 → 천왕성 → 해왕성', pad + 16, pad + 156);
     }
+
+    // Zone 2: Visual Earth Size Comparison Scale
+    const x2 = pad + p1W + gap;
+    drawCanvasPanel(ctx, x2, pad, p2W, innerH, '#60a5fa');
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `700 17px ${ROUNDED_FONT}`;
+    ctx.fillText('📏 지구와 크기 비교', x2 + 14, pad + 28);
+
+    const compareBody = selBody ?? SOLAR_BODY_BY_ID.jupiter;
+    const ratio = compareBody.relativeDiameterEarth;
+    const cy = pad + innerH * 0.56;
+    const maxR = Math.min(44, innerH * 0.25);
+    const earthR = ratio >= 1 ? Math.max(8, maxR / Math.sqrt(Math.min(ratio, 18))) : maxR * 0.72;
+    const targetR = ratio >= 1 ? maxR : Math.max(10, earthR * ratio);
+
+    // Earth circle
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(x2 + p2W * 0.28, cy, earthR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = `700 14px ${ROUNDED_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('지구 (1배)', x2 + p2W * 0.28, pad + innerH - 16);
+
+    // Target planet circle
+    ctx.fillStyle = compareBody.accentHex;
+    ctx.beginPath();
+    ctx.arc(x2 + p2W * 0.72, cy, targetR, 0, Math.PI * 2);
+    ctx.fill();
+    if (compareBody.hasRing) {
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(x2 + p2W * 0.72, cy, targetR * 1.55, targetR * 0.42, -0.25, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`${compareBody.nameKo} (${ratio}배)`, x2 + p2W * 0.72, pad + innerH - 16);
+    ctx.textAlign = 'left';
+
+    // Zone 3: Distance from Sun Relative Order Strip
+    const x3 = x2 + p2W + gap;
+    drawCanvasPanel(ctx, x3, pad, p3W, innerH, '#f59e0b');
+    ctx.fillStyle = '#fcd34d';
+    ctx.font = `700 17px ${ROUNDED_FONT}`;
+    ctx.fillText('☀️ 태양으로부터의 거리', x3 + 14, pad + 28);
+
+    const lineY = pad + innerH * 0.56;
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x3 + 22, lineY);
+    ctx.lineTo(x3 + p3W - 22, lineY);
+    ctx.stroke();
+
+    SOLAR_SYSTEM_BODIES.forEach((b, i) => {
+      const px = x3 + 22 + (i / (SOLAR_SYSTEM_BODIES.length - 1)) * (p3W - 44);
+      const isSel = b.id === state.selectedPlanetId;
+      const rad = b.id === 'sun' ? 11 : Math.max(5, Math.min(9, b.visualRadius * 24));
+      ctx.fillStyle = b.accentHex;
+      ctx.beginPath();
+      ctx.arc(px, lineY, isSel ? rad + 3 : rad, 0, Math.PI * 2);
+      ctx.fill();
+      if (isSel) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      ctx.fillStyle = isSel ? '#fde047' : '#cbd5e1';
+      ctx.font = `700 12px ${ROUNDED_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(b.nameKo.slice(0, 2), px, lineY + (i % 2 === 0 ? -18 : 26));
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = `700 13px ${BODY_FONT}`;
+    ctx.fillText(
+      selBody && selBody.distanceAU > 0
+        ? `지구~태양 거리의 약 ${selBody.distanceAU}배`
+        : '수·금·지·화(안쪽 암석) / 목·토·천·해(바깥쪽 가스)',
+      x3 + 14,
+      pad + innerH - 14
+    );
+  } else if (state.astroViewMode === 'korea_sky') {
+    const p1W = Math.round((cssW - pad * 2 - gap * 2) * 0.40);
+    const p2W = Math.round((cssW - pad * 2 - gap * 2) * 0.30);
+    const p3W = cssW - pad * 2 - gap * 2 - p1W - p2W;
+
+    const visible = getVisibleKoreaConstellations(state.koreaMonth, state.koreaHour_kst, 37.5);
+    const lst = computeKoreaLstHours(state.koreaMonth, state.koreaHour_kst);
+    const hInt = Math.floor(state.koreaHour_kst) % 24;
+    const periodLabel = hInt >= 18 ? `저녁/밤 ${hInt}시` : hInt < 6 ? `새벽 ${hInt}시` : `낮 ${hInt}시`;
+
+    // Zone 1: Korea Live Constellation Report
+    drawCanvasPanel(ctx, pad, pad, p1W, innerH, '#38bdf8');
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `700 19px ${ROUNDED_FONT}`;
+    ctx.fillText(`🇰🇷 대한민국 밤하늘 · ${state.koreaMonth}월 ${periodLabel} (북위 37.5°)`, pad + 14, pad + 30);
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `700 14px ${BODY_FONT}`;
+    ctx.fillText(`지구가 서→동 자전하므로 별자리는 1시간마다 동→남→서로 15°씩 이동해요!`, pad + 14, pad + 54);
+
+    visible.slice(0, 4).forEach((v, idx) => {
+      const yRow = pad + 82 + idx * 24;
+      ctx.fillStyle = v.def.colorHex;
+      ctx.font = `700 15px ${ROUNDED_FONT}`;
+      ctx.fillText(`★ ${v.def.nameKo}`, pad + 16, yRow);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = `700 13px ${BODY_FONT}`;
+      ctx.fillText(`${v.directionKo} 하늘 · 고도 ${v.centerAlt_deg.toFixed(0)}°`, pad + 188, yRow);
+    });
+
+    // Zone 2: North Sky Polaris & Counterclockwise Rotation Dial
+    const x2 = pad + p1W + gap;
+    drawCanvasPanel(ctx, x2, pad, p2W, innerH, '#fde047');
+    ctx.fillStyle = '#fde047';
+    ctx.font = `700 16px ${ROUNDED_FONT}`;
+    ctx.fillText('🧭 북쪽 하늘 (북극성 37.5° 고정)', x2 + 12, pad + 26);
+
+    const ncx = x2 + p2W * 0.5;
+    const ncy = pad + innerH * 0.58;
+    const dialR = Math.min(p2W * 0.36, innerH * 0.35);
+
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(ncx, ncy, dialR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotate Big Dipper & Cassiopeia by exact Korea LST!
+    const rotRad = -(lst * 15) * DEG;
+    const rotPt = (px: number, py: number): [number, number] => [
+      ncx + px * Math.cos(rotRad) - py * Math.sin(rotRad),
+      ncy + px * Math.sin(rotRad) + py * Math.cos(rotRad)
+    ];
+
+    // Polaris center
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(ncx, ncy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = `700 13px ${ROUNDED_FONT}`;
+    ctx.fillText('북극성', ncx + 9, ncy + 4);
+
+    // Big Dipper
+    const dipper: Array<[number, number]> = [
+      [-40, -14],
+      [-28, -24],
+      [-15, -20],
+      [-9, -30],
+      [4, -36],
+      [5, -22],
+      [-8, -19]
+    ];
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    dipper.forEach(([dx, dy], i) => {
+      const [rx, ry] = rotPt(dx * (dialR / 52), dy * (dialR / 52));
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    });
+    ctx.stroke();
+    dipper.forEach(([dx, dy]) => {
+      const [rx, ry] = rotPt(dx * (dialR / 52), dy * (dialR / 52));
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Cassiopeia W
+    const cass: Array<[number, number]> = [
+      [-20, 30],
+      [-9, 39],
+      [2, 30],
+      [13, 39],
+      [22, 28]
+    ];
+    ctx.strokeStyle = '#fda4af';
+    ctx.beginPath();
+    cass.forEach(([dx, dy], i) => {
+      const [rx, ry] = rotPt(dx * (dialR / 52), dy * (dialR / 52));
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    });
+    ctx.stroke();
+    cass.forEach(([dx, dy]) => {
+      const [rx, ry] = rotPt(dx * (dialR / 52), dy * (dialR / 52));
+      ctx.fillStyle = '#ffe4e6';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Zone 3: South Sky Horizon Arc (East -> South -> West)
+    const x3 = x2 + p2W + gap;
+    drawCanvasPanel(ctx, x3, pad, p3W, innerH, '#fb923c');
+    ctx.fillStyle = '#fdba74';
+    ctx.font = `700 16px ${ROUNDED_FONT}`;
+    ctx.fillText('🌌 남쪽 하늘 (동 → 남 → 서)', x3 + 12, pad + 26);
+
+    const horizY = pad + innerH - 28;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x3 + 16, horizY);
+    ctx.lineTo(x3 + p3W - 16, horizY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = `700 14px ${ROUNDED_FONT}`;
+    ctx.fillText('동(E)', x3 + 16, horizY + 18);
+    ctx.textAlign = 'center';
+    ctx.fillText('남(S)', x3 + p3W / 2, horizY + 18);
+    ctx.textAlign = 'right';
+    ctx.fillText('서(W)', x3 + p3W - 16, horizY + 18);
+    ctx.textAlign = 'left';
+
+    const southVis = visible.filter((v) => v.centerAz_deg >= 75 && v.centerAz_deg <= 285);
+    southVis.slice(0, 4).forEach((v) => {
+      const u = (v.centerAz_deg - 75) / 210; // 0=East, 0.5=South, 1=West
+      const px = x3 + 22 + u * (p3W - 44);
+      const py = horizY - (Math.min(82, v.centerAlt_deg) / 85) * (innerH - 76);
+      ctx.fillStyle = v.def.colorHex;
+      ctx.beginPath();
+      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `700 13px ${ROUNDED_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(v.def.nameKo.split(' ')[0], px, py - 9);
+    });
+    ctx.textAlign = 'left';
+  } else {
+    // Classic Earth-Moon-Sun Mode: 3 crisp High-DPI Observatory Panels with bold rounded fonts!
+    const p1W = Math.round((cssW - pad * 2 - gap * 2) * 0.42);
+    const p2W = Math.round((cssW - pad * 2 - gap * 2) * 0.29);
+    const p3W = cssW - pad * 2 - gap * 2 - p1W - p2W;
+
+    // Zone 1: Ground Sky Dome & 1m Shadow Stick
+    drawCanvasPanel(ctx, pad, pad, p1W, innerH, '#38bdf8');
+    const skyTop = pad + 8;
+    const skyH = Math.round((innerH - 16) * 0.68);
+    const skyGrad = ctx.createLinearGradient(0, skyTop, 0, skyTop + skyH);
+    if (m.solarAltitude_deg > 10) {
+      skyGrad.addColorStop(0, '#1e88e5');
+      skyGrad.addColorStop(1, '#bae6fd');
+    } else if (m.solarAltitude_deg > -6) {
+      skyGrad.addColorStop(0, '#283593');
+      skyGrad.addColorStop(1, '#ffab91');
+    } else {
+      skyGrad.addColorStop(0, '#071124');
+      skyGrad.addColorStop(1, '#152a45');
+    }
+    ctx.fillStyle = skyGrad;
+    ctx.beginPath();
+    ctx.roundRect(pad + 8, skyTop, p1W - 16, skyH, 12);
+    ctx.fill();
+
+    ctx.fillStyle = m.isDaytime ? '#4f7a58' : '#1b2a25';
+    ctx.fillRect(pad + 8, skyTop + skyH - 6, p1W - 16, innerH - 16 - skyH + 6);
+
+    if (m.isDaytime) {
+      const sunX = pad + p1W / 2 + ((m.solarAzimuth_deg - 180) / 110) * (p1W * 0.4);
+      const sunY = skyTop + skyH - (m.solarAltitude_deg / 90) * (skyH * 0.85);
+      ctx.fillStyle = '#ffeb3b';
+      ctx.beginPath();
+      ctx.arc(Math.max(pad + 26, Math.min(pad + p1W - 26, sunX)), Math.max(skyTop + 20, sunY), 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const baseX = pad + p1W / 2;
+    const baseY = pad + innerH - 18;
+    if (m.shadowLength_m !== null && m.shadowAzimuth_deg !== null) {
+      const clampedLen = Math.min(p1W * 0.38, m.shadowLength_m * 42);
+      const dir = Math.sin((m.shadowAzimuth_deg - 180) * DEG);
+      ctx.strokeStyle = 'rgba(10, 18, 28, 0.85)';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY);
+      ctx.lineTo(baseX + dir * clampedLen, baseY + 4);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#ff5252';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(baseX, baseY - 46);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 16px ${ROUNDED_FONT}`;
+    ctx.fillText(
+      m.shadowLength_m === null
+        ? '🌙 밤 · 그림자 없음'
+        : `☀️ 태양 고도 ${m.solarAltitude_deg.toFixed(1)}° · 1m 그림자 ${m.shadowLength_m.toFixed(2)}m`,
+      pad + 18,
+      pad + 30
+    );
+    ctx.font = `700 14px ${ROUNDED_FONT}`;
+    ctx.fillText('동(E)', pad + 18, skyTop + skyH - 10);
+    ctx.textAlign = 'center';
+    ctx.fillText('남(S)', baseX, skyTop + skyH - 10);
+    ctx.textAlign = 'right';
+    ctx.fillText('서(W)', pad + p1W - 18, skyTop + skyH - 10);
+    ctx.textAlign = 'left';
+
+    // Zone 2: Moon Phase Panel
+    const x2 = pad + p1W + gap;
+    drawCanvasPanel(ctx, x2, pad, p2W, innerH, '#fde047');
+    ctx.fillStyle = '#fde047';
+    ctx.font = `700 16px ${ROUNDED_FONT}`;
+    ctx.fillText('🌙 지구에서 본 달 모양', x2 + 14, pad + 26);
+
+    const mr = Math.min(p2W * 0.28, innerH * 0.28);
+    const mcx = x2 + p2W / 2;
+    const mcy = pad + innerH * 0.54;
+    const phaseRad = state.moonAngle_deg * DEG;
+    const sunX = Math.sin(phaseRad);
+    const sunZ = -Math.cos(phaseRad);
+    for (let py = -mr; py <= mr; py += 2) {
+      for (let px = -mr; px <= mr; px += 2) {
+        const z2 = mr * mr - px * px - py * py;
+        if (z2 < 0) continue;
+        const pz = Math.sqrt(z2);
+        const lit = (px / mr) * sunX + (pz / mr) * sunZ > 0;
+        ctx.fillStyle = lit ? '#fcecc7' : '#263345';
+        ctx.fillRect(mcx + px, mcy + py, 2, 2);
+      }
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 15px ${ROUNDED_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`${m.moonPhaseNameKo} (${Math.round(m.moonLitFraction * 100)}%)`, mcx, pad + innerH - 14);
+    ctx.textAlign = 'left';
+
+    // Zone 3: North Sky Star Chart Panel
+    const x3 = x2 + p2W + gap;
+    drawCanvasPanel(ctx, x3, pad, p3W, innerH, '#a78bfa');
+    ctx.fillStyle = '#c4b5fd';
+    ctx.font = `700 16px ${ROUNDED_FONT}`;
+    ctx.fillText(`⭐ 북쪽 하늘 (+${state.northSkyHourOffset.toFixed(0)}시간)`, x3 + 14, pad + 26);
+
+    const ncx = x3 + p3W / 2;
+    const ncy = pad + innerH * 0.58;
+    const rotRad = -(state.northSkyHourOffset * 15) * DEG;
+    const rotPt = (px: number, py: number): [number, number] => [
+      ncx + px * Math.cos(rotRad) - py * Math.sin(rotRad),
+      ncy + px * Math.sin(rotRad) + py * Math.cos(rotRad)
+    ];
+
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(ncx, ncy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = `700 13px ${ROUNDED_FONT}`;
+    ctx.fillText('북극성', ncx + 8, ncy + 4);
+
+    const dipper: Array<[number, number]> = [
+      [-44, -16],
+      [-32, -26],
+      [-18, -22],
+      [-10, -32],
+      [4, -38],
+      [4, -24],
+      [-10, -20]
+    ];
+    ctx.strokeStyle = '#64b5f6';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    dipper.forEach(([dx, dy], i) => {
+      const [rx, ry] = rotPt(dx, dy);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    });
+    ctx.stroke();
+    dipper.forEach(([dx, dy]) => {
+      const [rx, ry] = rotPt(dx, dy);
+      ctx.fillStyle = '#e3f2fd';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    const cass: Array<[number, number]> = [
+      [-20, 32],
+      [-9, 41],
+      [2, 32],
+      [13, 41],
+      [22, 30]
+    ];
+    ctx.strokeStyle = '#ffab91';
+    ctx.beginPath();
+    cass.forEach(([dx, dy], i) => {
+      const [rx, ry] = rotPt(dx, dy);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    });
+    ctx.stroke();
+    cass.forEach(([dx, dy]) => {
+      const [rx, ry] = rotPt(dx, dy);
+      ctx.fillStyle = '#fff3e0';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
-  mctx.fillStyle = '#e0f2f1';
-  mctx.font = 'bold 12px system-ui, sans-serif';
-  mctx.textAlign = 'center';
-  mctx.fillText(`${m.moonPhaseNameKo} (${Math.round(m.moonLitFraction * 100)}%)`, cx, mh - 8);
-  mctx.textAlign = 'left';
 
-  // 3. North Sky Star Chart (Polaris center + Big Dipper & Cassiopeia rotating counterclockwise)
-  const nctx = northCanvas.getContext('2d')!;
-  const nw = northCanvas.width;
-  const nh = northCanvas.height;
-  nctx.fillStyle = '#071121';
-  nctx.fillRect(0, 0, nw, nh);
-
-  const ncx = nw / 2;
-  const ncy = nh / 2;
-  const rotRad = -(state.northSkyHourOffset * 15) * DEG; // 15°/hr counterclockwise!
-
-  const rotPt = (x: number, y: number): [number, number] => [
-    ncx + x * Math.cos(rotRad) - y * Math.sin(rotRad),
-    ncy + x * Math.sin(rotRad) + y * Math.cos(rotRad)
-  ];
-
-  // Polaris (fixed center!)
-  nctx.fillStyle = '#fff176';
-  nctx.beginPath();
-  nctx.arc(ncx, ncy, 4.5, 0, Math.PI * 2);
-  nctx.fill();
-  nctx.font = '11px system-ui, sans-serif';
-  nctx.fillText('북극성', ncx + 7, ncy + 4);
-
-  // Big Dipper (7 stars)
-  const dipper: Array<[number, number]> = [
-    [-46, -18],
-    [-34, -28],
-    [-20, -24],
-    [-12, -34],
-    [2, -40],
-    [2, -26],
-    [-12, -22]
-  ];
-  nctx.strokeStyle = '#64b5f6';
-  nctx.lineWidth = 1.5;
-  nctx.beginPath();
-  dipper.forEach(([x, y], i) => {
-    const [rx, ry] = rotPt(x, y);
-    if (i === 0) nctx.moveTo(rx, ry);
-    else nctx.lineTo(rx, ry);
-  });
-  nctx.stroke();
-  nctx.fillStyle = '#e3f2fd';
-  dipper.forEach(([x, y]) => {
-    const [rx, ry] = rotPt(x, y);
-    nctx.beginPath();
-    nctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
-    nctx.fill();
-  });
-
-  // Cassiopeia (W shape opposite Big Dipper)
-  const cass: Array<[number, number]> = [
-    [-22, 34],
-    [-10, 44],
-    [2, 34],
-    [14, 44],
-    [24, 32]
-  ];
-  nctx.strokeStyle = '#ffab91';
-  nctx.beginPath();
-  cass.forEach(([x, y], i) => {
-    const [rx, ry] = rotPt(x, y);
-    if (i === 0) nctx.moveTo(rx, ry);
-    else nctx.lineTo(rx, ry);
-  });
-  nctx.stroke();
-  nctx.fillStyle = '#fff3e0';
-  cass.forEach(([x, y]) => {
-    const [rx, ry] = rotPt(x, y);
-    nctx.beginPath();
-    nctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
-    nctx.fill();
-  });
-
-  nctx.fillStyle = '#b3e5fc';
-  nctx.fillText(`북쪽 하늘 (+${state.northSkyHourOffset.toFixed(0)}h)`, 8, 15);
-
+  ctx.restore();
   return m;
 }

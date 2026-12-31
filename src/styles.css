@@ -1387,6 +1387,281 @@ textarea {
   }
 }
 
+/* ==================== PROFESSIONAL OBSERVATORY STUDIO (ROOM C · 천체 조작실) ==================== */
+.app-shell[data-astro-studio='true'] .topbar {
+  padding: 6px 12px;
+  gap: 6px;
+}
+
+.app-shell[data-astro-studio='true'] .task-banner {
+  display: none;
+}
+
+.app-shell[data-astro-studio='true'] .workspace {
+  display: block;
+  position: relative;
+  background: #050b18;
+}
+
+.app-shell[data-astro-studio='true'] .viewport-col {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #050b18;
+}
+
+.app-shell[data-astro-studio='true'] .sidebar.left,
+.app-shell[data-astro-studio='true'] .sidebar.right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 26;
+  background: rgba(8, 18, 36, 0.96);
+  backdrop-filter: blur(12px);
+  color: #f1f5f9;
+  border-color: #24456b;
+  transition: transform 0.22s ease;
+}
+
+.app-shell[data-astro-studio='true'] .sidebar.left {
+  left: 0;
+  width: min(350px, 90vw);
+  transform: translateX(-105%);
+  box-shadow: 10px 0 32px rgba(0, 0, 0, 0.55);
+}
+
+.app-shell[data-astro-studio='true'][data-astro-left='open'] .sidebar.left {
+  transform: translateX(0);
+}
+
+.app-shell[data-astro-studio='true'] .sidebar.right {
+  right: 0;
+  width: min(390px, 92vw);
+  transform: translateX(105%);
+  box-shadow: -10px 0 32px rgba(0, 0, 0, 0.55);
+}
+
+.app-shell[data-astro-studio='true'][data-astro-right='open'] .sidebar.right {
+  transform: translateX(0);
+}
+
+.astro-studio-canvas-strip {
+  position: relative;
+  width: 100%;
+  height: 204px;
+  background: #071122;
+  border-top: 2px solid #244872;
+  flex-shrink: 0;
+}
+
+.astro-studio-canvas-strip canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.astro-top-hud {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.astro-top-hud > * {
+  pointer-events: auto;
+}
+
+.astro-mode-switcher {
+  display: inline-flex;
+  gap: 6px;
+  background: rgba(8, 20, 40, 0.88);
+  backdrop-filter: blur(8px);
+  padding: 5px;
+  border-radius: 18px;
+  border: 2px solid rgba(96, 165, 250, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.astro-mode-btn {
+  min-height: 44px;
+  padding: 6px 15px;
+  border-radius: 13px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.08s ease;
+}
+
+.astro-mode-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #ffffff;
+}
+
+.astro-mode-btn.active {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.45);
+}
+
+.astro-bottom-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: rgba(8, 19, 38, 0.90);
+  backdrop-filter: blur(10px);
+  border: 2px solid rgba(125, 211, 252, 0.38);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  z-index: 10;
+  color: #f8fafc;
+  font-family: var(--font-display);
+  font-size: 15px;
+}
+
+.astro-pill-btn {
+  min-height: 40px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 2px solid rgba(148, 163, 184, 0.38);
+  background: rgba(18, 36, 66, 0.92);
+  color: #f1f5f9;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.astro-pill-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(30, 64, 115, 0.96);
+  transform: translateY(-1px);
+}
+
+.astro-pill-btn.active {
+  background: linear-gradient(180deg, #ffae34 0%, #ea7c0c 100%);
+  color: #ffffff;
+  border-color: #fde68a;
+}
+
+.astro-sky-slider {
+  accent-color: #38bdf8;
+  width: 150px;
+  cursor: pointer;
+}
+
+.astro-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: 19px;
+  color: #7dd3fc;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #1e3a5f;
+}
+
+.astro-pro-card {
+  background: rgba(14, 30, 56, 0.95) !important;
+  border: 2px solid #264a73 !important;
+  border-bottom: 4px solid #183454 !important;
+  color: #f1f5f9 !important;
+}
+
+.astro-pro-card h3 {
+  color: #fde047 !important;
+  font-size: 18px !important;
+}
+
+.astro-bold-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: #e2e8f0;
+}
+
+.astro-bold-label b {
+  color: #7dd3fc;
+}
+
+.astro-fact-summary {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: #f8fafc;
+}
+
+.astro-fact-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #fde68a;
+}
+
+.astro-metrics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.astro-metrics-list b {
+  color: #7dd3fc;
+}
+
+.astro-const-item {
+  background: rgba(7, 17, 34, 0.85);
+  border: 1.5px solid #264a73;
+  border-radius: 12px;
+  padding: 9px 11px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.astro-dark-table {
+  font-size: 14px !important;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.astro-dark-table th {
+  color: #7dd3fc;
+  border-color: #24456b;
+}
+
+.astro-dark-table td {
+  border-color: #1c3554;
+}
+
 /* === Stylized/Toon CSS2D Hover Speech Bubble & Sub-mesh Callout Labels === */
 .css2d-hover-bubble {
   background: rgba(255, 253, 245, 0.96);
