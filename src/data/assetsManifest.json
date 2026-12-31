@@ -519,6 +519,30 @@
       "filePath": "/models/weather_vane.glb",
       "targetHeightM": 0.3,
       "searchKeywords": ["anemometer weather vane station", "school meteorology wind vane 3d"]
+    },
+    {
+      "id": "wind_blower",
+      "name": "전동 바람 발생기 (송풍기)",
+      "domain": "에너지·물리",
+      "type": "procedural",
+      "targetHeightM": 0.22,
+      "searchKeywords": ["electric wind fan blower physics lab"]
+    },
+    {
+      "id": "paper_pieces",
+      "name": "색종이 조각 세트 (가벼운 물체)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.015,
+      "searchKeywords": ["origami paper scraps light object wind"]
+    },
+    {
+      "id": "powder_pile",
+      "name": "실험 가루 더미 (소금 · 녹말)",
+      "domain": "물질",
+      "type": "procedural",
+      "targetHeightM": 0.032,
+      "searchKeywords": ["salt starch powder pile chemistry lab"]
     }
   ]
 }

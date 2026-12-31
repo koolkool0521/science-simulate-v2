@@ -51,6 +51,7 @@ export interface SceneInteractionCallbacks {
   onBenchPhysicsChanged?: (tippedCount: number, puddleCount: number, alertKo?: string) => void;
   onFireHazard?: (code: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE', messageKo: string) => void;
   onEngineThermalSync?: (id: string, nextTempC: number, evaporated_g: number) => void;
+  onWindPushCart?: (cartId: string, deltaPos_m: number, accel_m_s2: number, windSpeed_m_s: number) => void;
 }
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.46, 2.02);
@@ -186,6 +187,9 @@ export class LabSceneManager {
       onStateChanged: () => this.callbacks.onManifestStateChanged?.(),
       onEngineThermalSync: (id, nextTempC, evaporated_g) => {
         this.callbacks.onEngineThermalSync?.(id, nextTempC, evaporated_g);
+      },
+      onWindPushCart: (cartId, deltaPos_m, accel_m_s2, windSpeed_m_s) => {
+        this.callbacks.onWindPushCart?.(cartId, deltaPos_m, accel_m_s2, windSpeed_m_s);
       }
     });
 
@@ -740,6 +744,87 @@ export class LabSceneManager {
     this.camera.position.set(0.02, 0.88, 1.12);
     this.controls.update();
     this.callbacks.onManifestStateChanged?.();
+  }
+
+  /**
+   * 1-Click Wind Experiment Kit: spawns Electric Wind Blower + Paper Pieces + Powder Pile
+   * aligned directly upwind of lab cart-1 so students immediately see the cart accelerate under wind
+   * and light objects blow away (unless put inside a beaker or shielded behind a heavy obstacle!).
+   */
+  async spawnWindExperimentKit(): Promise<void> {
+    if (this.adventure.isExploreMode()) {
+      this.setExploreMode(false);
+    }
+    const cartObj = this.latestState?.objects.find((o) => o.type === 'cart');
+    const cartVis = cartObj ? this.visuals.get(cartObj.id) : null;
+    const baseZ = cartVis ? cartVis.group.position.z : 0.16;
+    const baseX = cartVis ? Math.max(-1.42, cartVis.group.position.x - 0.56) : -1.18;
+
+    const kitSpec: Array<{ assetId: string; x: number; z: number; rotY?: number }> = [
+      { assetId: 'wind_blower', x: baseX, z: baseZ, rotY: 0 },
+      { assetId: 'paper_pieces', x: baseX + 0.48, z: baseZ + 0.16, rotY: 0.2 },
+      { assetId: 'powder_pile', x: baseX + 0.56, z: baseZ - 0.14, rotY: 0 }
+    ];
+    let blowerId: string | null = null;
+    for (const item of kitSpec) {
+      let inst = [...this.manifestInstances.values()].find((m) => m.assetId === item.assetId) ?? null;
+      if (!inst) {
+        this.manifestSpawnCounter += 1;
+        const instanceId = `manifest-${item.assetId}-${this.manifestSpawnCounter}`;
+        inst = await this.assetManager.loadOrCreateAsset(item.assetId, instanceId);
+        if (!inst) continue;
+        this.scene.add(inst.group);
+        this.manifestInstances.set(instanceId, inst);
+      }
+      inst.group.position.set(item.x, TABLE_TOP_Y, item.z);
+      inst.group.rotation.set(0, item.rotY ?? 0, 0);
+      if (item.assetId === 'wind_blower') {
+        inst.group.userData.windSpeedLevel = 2;
+        blowerId = inst.instanceId;
+      }
+      this.spawnBurst(new THREE.Vector3(item.x, TABLE_TOP_Y + 0.08, item.z), 0x38bdf8, 12);
+    }
+    this.syncAllPhysicsBodies();
+    if (blowerId) this.selectManifestInstance(blowerId);
+    this.controls.target.set(baseX + 0.45, TABLE_TOP_Y + 0.08, baseZ);
+    this.camera.position.set(baseX + 0.45, 0.94, baseZ + 1.28);
+    this.controls.update();
+    this.callbacks.onManifestStateChanged?.();
+  }
+
+  setWindBlowerSpeed(level: 0 | 1 | 2 | 3): void {
+    const sel = this.selectedManifestId ? this.manifestInstances.get(this.selectedManifestId) : null;
+    const blower =
+      sel?.assetId === 'wind_blower'
+        ? sel
+        : [...this.manifestInstances.values()].find((m) => m.assetId === 'wind_blower');
+    if (!blower) return;
+    blower.group.userData.windSpeedLevel = level;
+    this.callbacks.onManifestStateChanged?.();
+  }
+
+  getWindBlowerSpeed(): number {
+    const sel = this.selectedManifestId ? this.manifestInstances.get(this.selectedManifestId) : null;
+    const blower =
+      sel?.assetId === 'wind_blower'
+        ? sel
+        : [...this.manifestInstances.values()].find((m) => m.assetId === 'wind_blower');
+    return (blower?.group.userData.windSpeedLevel as number) ?? 0;
+  }
+
+  triggerSyringeAirBlast(syringeId: string): boolean {
+    const vis = this.visuals.get(syringeId);
+    if (!vis) return false;
+    const yaw = vis.group.rotation.y;
+    const dirX = Math.cos(yaw);
+    const dirZ = -Math.sin(yaw);
+    this.toolInteractions.triggerSyringeAirBlast(vis.group.position, dirX, dirZ, 11.8);
+    this.spawnBurst(
+      new THREE.Vector3(vis.group.position.x + dirX * 0.12, TABLE_TOP_Y + 0.09, vis.group.position.z + dirZ * 0.12),
+      0xbae6fd,
+      16
+    );
+    return true;
   }
 
   getCircuitCornerConfig(): CircuitCornerConfig {

@@ -35,6 +35,7 @@ export interface LivingAnatomyUiActions {
   onSetBotanySpecies?: (species: BotanySpeciesId) => void;
   onWaterBotany?: () => void;
   onToggleBotanyPhoto?: () => void;
+  onOpenOpticalMicroscope?: (specimenId?: string) => void;
 }
 
 export function renderLifeLeftPanel(
@@ -135,6 +136,15 @@ export function renderLifeLeftPanel(
     `;
   } else if (state.viewMode === 'cell_micro') {
     bodyHtml = `
+      <div class="card" style="background:linear-gradient(135deg,#ecfeff,#eff6ff);border-color:#38bdf8">
+        <h3>🔬 실제 광학 현미경 접안렌즈 관찰</h3>
+        <div style="font-size:12.5px;color:#334155;line-height:1.45;margin-bottom:6px">
+          조동나사·미동나사로 직접 초점을 맞추고 40×·100×·400× 배율로 식물·동물 표피 세포 8종을 관찰해 보세요!
+        </div>
+        <button class="btn lg primary" id="btn-d-open-real-microscope" style="width:100%">
+          🔬 실제 현미경 접안렌즈 열기 (조동·미동나사)
+        </button>
+      </div>
       <div class="card">
         <h3>현미경 고정 표본 (6-1-06, 4-1-11)</h3>
         <select id="d-micro-sel" style="min-height:48px">
@@ -304,6 +314,15 @@ export function renderLifeLeftPanel(
   });
   container.querySelector('#fw-clear')?.addEventListener('click', () => onLifeCommand({ action: 'clear_food_web' }));
 
+  container.querySelector('#btn-d-open-real-microscope')?.addEventListener('click', () => {
+    const mapSpec: Record<string, string> = {
+      'micro-onion': 'onion_epidermis',
+      'micro-paramecium': 'paramecium',
+      'micro-bacteria': 'cheek_epithelium',
+      'micro-mushroom': 'leaf_stomata'
+    };
+    anatomy?.onOpenOpticalMicroscope?.(mapSpec[state.activeMicroId] ?? 'onion_epidermis');
+  });
   container.querySelector('#d-micro-sel')?.addEventListener('change', (e) =>
     onLifeCommand({ action: 'set_micro', specimenId: (e.target as HTMLSelectElement).value })
   );
@@ -398,6 +417,10 @@ export function renderLifeRightPanel(
           <b>${organCard.nameKo}</b> <small>(${organCard.gradeTag} · ${organCard.systemKo})</small>
           <div style="margin-top:4px">${organCard.summaryKo}</div>
           <small style="color:#c92a2a;font-weight:700">▶ ${organCard.liveActionKo}</small>
+          <div style="margin-top:7px;padding:6px 8px;border-radius:10px;background:#fff1f2;border:1.5px solid #fda4af;font-size:12px;font-weight:700;color:#9f1239;line-height:1.45">
+            🔗 기관 연결 경로: ${organCard.connectionFlowKo}
+          </div>
+          <img src="${organCard.networkImageUrl}" alt="${organCard.nameKo} 기관 연결 구조" style="width:100%;border-radius:12px;margin-top:7px;border:2px solid #fda4af;box-shadow:0 4px 12px rgba(0,0,0,0.12)" />
         </div>
         <details>
           <summary style="cursor:pointer;font-weight:700;color:#b71c1c;font-size:13px">📖 초등 과학교과서 인체 구조도 확대 보기</summary>

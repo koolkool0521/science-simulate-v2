@@ -56,6 +56,7 @@ import {
 } from '../core/reagentCabinet.ts';
 import { renderEarthLeftPanel, renderEarthRightPanel } from './EarthPanelRenderer.ts';
 import { type LivingAnatomyUiActions, renderLifeLeftPanel, renderLifeRightPanel } from './LifePanelRenderer.ts';
+import { MicroscopeOverlay } from './MicroscopeOverlay.ts';
 
 export interface ManifestUiActions {
   getManifest: () => ManifestAssetEntry[];
@@ -86,6 +87,11 @@ export interface CircuitCornerUiActions {
   onUpdateConfig: (patch: Partial<CircuitCornerConfig>) => void;
   onFocusCircuitCorner: () => void;
   onSpawnMagnetKit: () => void;
+  onSpawnWindKit: () => void;
+  onSetWindBlowerSpeed: (level: 0 | 1 | 2 | 3) => void;
+  getWindBlowerSpeed: () => number;
+  onSyringeAirBlast: (syringeId: string) => void;
+  onRecordMicroscopeFocus?: (summaryKo: string) => void;
 }
 
 export interface HudCallbacks {
@@ -202,6 +208,7 @@ export class HudController {
   private benchLeftDrawerOpen = false;
   private benchRightDrawerOpen = false;
   private circuitCornerOpen = false;
+  private microscopeOverlay: MicroscopeOverlay;
   private astroLeftDrawerOpen = false;
   private astroRightDrawerOpen = false;
   private toastTimer: number | null = null;
@@ -214,7 +221,15 @@ export class HudController {
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
     this.callbacks = callbacks;
+    this.microscopeOverlay = new MicroscopeOverlay((summaryKo) => {
+      this.callbacks.circuitCornerActions?.onRecordMicroscopeFocus?.(summaryKo);
+    });
     this.mountSkeleton();
+  }
+
+  openOpticalMicroscope(specimenId?: string): void {
+    this.microscopeOverlay.open(specimenId);
+    this.microscopeOverlay.render(this.root.querySelector('#microscope-modal-root'));
   }
 
   getCanvasHost(): HTMLElement {
@@ -329,6 +344,11 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
+    if (this.microscopeOverlay.getIsOpen()) {
+      this.microscopeOverlay.close();
+      this.microscopeOverlay.render(this.root.querySelector('#microscope-modal-root'));
+      return true;
+    }
     if (this.circuitCornerOpen) {
       this.circuitCornerOpen = false;
       return true;
@@ -354,6 +374,7 @@ export class HudController {
       this.teacherModalOpen ||
       this.openStationModal !== null ||
       this.pendingTopicSwitchId !== null ||
+      this.microscopeOverlay.getIsOpen() ||
       this.circuitCornerOpen ||
       this.benchLeftDrawerOpen ||
       this.benchRightDrawerOpen ||
@@ -423,6 +444,7 @@ export class HudController {
         <div id="failure-modal-root"></div>
         <div id="portal-modal-root"></div>
         <div id="pause-modal-root"></div>
+        <div id="microscope-modal-root"></div>
         <div id="toast-root"></div>
       </div>
     `;
@@ -1437,17 +1459,17 @@ export class HudController {
     const bar = this.root.querySelector('#viewport-bar')!;
     bar.innerHTML = `
       <button class="btn sm ${this.circuitCornerOpen ? 'active' : 'primary'}" id="btn-open-circuit-corner" title="건전지·저항·모터·전구·전선을 조합하는 3D 전기회로 코너로 이동합니다">⚡ 전기회로 코너</button>
-      <button class="btn sm mint" id="btn-spawn-magnet-kit" title="막대자석·침핀·철가루 관찰판·클립·나침반 세트를 한 번에 꺼냅니다">🧲 자석·철가루 세트</button>
+      <button class="btn sm mint" id="btn-spawn-magnet-kit" title="막대자석·침핀·철가루 관찰판·클립·나침반 세트를 한 번에 꺼냅니다">🧲 자석·철가루</button>
+      <button class="btn sm" id="btn-spawn-wind-kit" style="border-color:#0ea5e9;color:#0369a1" title="전동 바람 발생기·색종이 조각·실험 가루를 수레 앞에 배치해 바람 실험을 시작합니다">💨 바람 실험</button>
+      <button class="btn sm" id="btn-open-microscope" style="border-color:#10b981;color:#047857" title="조동나사·미동나사·배율(40x/100x/400x)로 식물·동물 표피 세포 8종을 실제 현미경처럼 관찰합니다">🔬 현미경 관찰</button>
       <button class="btn sm grape" id="btn-bar-reagents">🧪 시약함</button>
       <button class="btn sm ${spillAlertCount > 0 ? 'danger' : ''}" id="btn-clean-spills" title="화재를 소화하고 넘어진 기구를 바로 세우며 쏟아진 용액을 깨끗이 닦습니다">
-        ${phys.fireCount > 0 ? `🧯 소화 · 닦고 세우기 (🔥${phys.fireCount})` : `🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}`}
+        ${phys.fireCount > 0 ? `🧯 소화 · 닦기 (🔥${phys.fireCount})` : `🧹 닦고 세우기${spillAlertCount > 0 ? ` (${spillAlertCount})` : ''}`}
       </button>
       <button class="btn sm ${this.firstPersonHandsOn ? 'active' : ''}" id="btn-toggle-fp-hands">🖐️ 1인칭 손 ${this.firstPersonHandsOn ? 'ON' : 'OFF'}</button>
-      <button class="btn sm" id="btn-focus">🔍 가까이 보기</button>
+      <button class="btn sm" id="btn-focus">🔍 가까이</button>
       <button class="btn sm" id="btn-cam-reset">🏠 원래 시점</button>
-      <button class="btn sm" id="btn-step">▶️ 10단계 진행</button>
-      <button class="btn sm" id="btn-preset-c01">🫧 탄산 예시</button>
-      <button class="btn sm" id="btn-swap-mystery">🔀 시료 A/B</button>
+      <button class="btn sm" id="btn-step">▶️ 10단계</button>
     `;
     bar.querySelector('#btn-open-circuit-corner')?.addEventListener('click', () => {
       this.circuitCornerOpen = !this.circuitCornerOpen;
@@ -1462,6 +1484,13 @@ export class HudController {
     bar.querySelector('#btn-spawn-magnet-kit')?.addEventListener('click', () => {
       this.circuitCornerOpen = false;
       this.callbacks.circuitCornerActions?.onSpawnMagnetKit();
+    });
+    bar.querySelector('#btn-spawn-wind-kit')?.addEventListener('click', () => {
+      this.circuitCornerOpen = false;
+      this.callbacks.circuitCornerActions?.onSpawnWindKit();
+    });
+    bar.querySelector('#btn-open-microscope')?.addEventListener('click', () => {
+      this.openOpticalMicroscope();
     });
     bar.querySelector('#btn-bar-reagents')?.addEventListener('click', () => {
       this.openStationModal = 'reagent_cabinet';
@@ -1648,7 +1677,7 @@ export class HudController {
     return `
       <div class="card" id="manifest-drawer-card" style="background:linear-gradient(180deg,#ffffff,#f3f8ff);border-color:#93c5fd">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <h3 style="margin:0">📚 58종 교구 도감 소환</h3>
+          <h3 style="margin:0">📚 61종 교구 도감 소환</h3>
           <button class="btn sm" id="btn-toggle-manifest-drawer" type="button" style="padding:4px 10px">
             ${this.manifestDrawerOpen ? '접기 ▲' : '펼치기 ▼'}
           </button>
@@ -2132,6 +2161,36 @@ export class HudController {
           : ''
       }
 
+      ${
+        inst.assetId === 'wind_blower'
+          ? `
+        <div class="step-box" style="background:#f0f9ff;border-color:#7dd3fc">
+          <div class="step-title">💨 전동 바람 발생기 세기 조절</div>
+          <div class="inspector-row" style="flex-wrap:wrap">
+            ${([0, 1, 2, 3] as const)
+              .map((lvl) => {
+                const cur = this.callbacks.circuitCornerActions?.getWindBlowerSpeed() ?? 2;
+                const lbl = lvl === 0 ? '⏹️ 끄기' : lvl === 1 ? '🍃 약풍 (4m/s)' : lvl === 2 ? '💨 중풍 (8m/s)' : '🌪️ 강풍 (12.6m/s)';
+                return `<button type="button" class="btn sm ${cur === lvl ? 'active' : ''}" data-wind-lvl="${lvl}">${lbl}</button>`;
+              })
+              .join('')}
+          </div>
+          <small style="color:#0369a1;font-weight:700">90° 회전하거나 드래그해서 실험 수레·종이 조각·가루 쪽으로 바람을 불어 보세요!</small>
+        </div>`
+          : ''
+      }
+      ${
+        inst.assetId === 'microscope'
+          ? `
+        <div class="step-box" style="background:#ecfdf5;border-color:#6ee7b7">
+          <div class="step-title">🔬 실제 현미경 접안렌즈 관찰</div>
+          <button type="button" class="btn lg primary" id="btn-right-open-microscope" style="width:100%">
+            🔬 접안렌즈 들여다보기 (조동·미동나사 · 배율)
+          </button>
+        </div>`
+          : ''
+      }
+
       <div class="inspector-row" style="flex-wrap:wrap">
         <button type="button" class="btn sm" id="btn-right-manifest-rotate">🔄 90° 회전</button>
         <button type="button" class="btn sm" id="btn-right-manifest-focus">🔍 가까이 보기</button>
@@ -2155,6 +2214,15 @@ export class HudController {
     });
     el.querySelector('#btn-right-manifest-tip')?.addEventListener('click', () => {
       ma.onTipManifestOver?.();
+    });
+    el.querySelectorAll('[data-wind-lvl]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lvl = Number(btn.getAttribute('data-wind-lvl')) as 0 | 1 | 2 | 3;
+        this.callbacks.circuitCornerActions?.onSetWindBlowerSpeed(lvl);
+      });
+    });
+    el.querySelector('#btn-right-open-microscope')?.addEventListener('click', () => {
+      this.openOpticalMicroscope();
     });
 
     el.querySelectorAll('[data-right-glb-action]').forEach((btn) => {
@@ -2461,6 +2529,9 @@ export class HudController {
             <button class="btn lg active" id="btn-syringe-push">🖐️ 피스톤 꾹 밀기 (압축)</button>
             <button class="btn lg primary" id="btn-syringe-pull">🖐️ 피스톤 당기기 (팽창)</button>
           </div>
+          <button class="btn lg mint" id="btn-syringe-blast" style="width:100%;margin-top:6px">
+            💨 주사기로 바람(공기) 쏘기! (수레·종이 밀기)
+          </button>
         </div>
       `;
     } else if (obj.type === 'bulb') {
@@ -2628,6 +2699,9 @@ export class HudController {
     el.querySelector('#btn-syringe-pull')?.addEventListener('click', () => {
       const nextP = Math.max(0.5, (obj.meta.pressure_atm ?? 1.0) - 0.45);
       this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: obj.id, param: 'pressure_atm', value: nextP });
+    });
+    el.querySelector('#btn-syringe-blast')?.addEventListener('click', () => {
+      this.callbacks.circuitCornerActions?.onSyringeAirBlast(obj.id);
     });
   }
 

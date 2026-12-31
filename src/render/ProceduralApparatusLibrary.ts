@@ -697,6 +697,406 @@ export function createProceduralApparatus(id: string): ProceduralApparatusContro
       post.position.set(sx, 0.022, 0);
       group.add(post);
     }
+  } else if (id === 'wind_blower') {
+    // Tabletop Classroom Electric Wind Blower / Fan Machine (+X airflow nozzle, adjustable 0..3 speed!)
+    const stand = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.024, 0.13)), createToonMaterial(0x1e293b));
+    stand.position.y = 0.012;
+    const neck = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.03, 0.085, 16)), createToonMaterial(0x475569));
+    neck.position.set(-0.01, 0.065, 0);
+    // Cylindrical turbine housing pointing along +X
+    const housing = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.082, 0.074, 0.115, 24, 1, true)),
+      track(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.36, metalness: 0.25, side: THREE.DoubleSide }))
+    );
+    housing.rotation.z = Math.PI / 2;
+    housing.position.set(0.01, 0.145, 0);
+    const nozzleRim = new THREE.Mesh(
+      track(new THREE.TorusGeometry(0.082, 0.009, 10, 28)),
+      createToonMaterial(0xfbbf24)
+    );
+    nozzleRim.rotation.y = Math.PI / 2;
+    nozzleRim.position.set(0.068, 0.145, 0);
+    const backCap = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.072, 0.072, 0.012, 22)),
+      createToonMaterial(0x0f172a)
+    );
+    backCap.rotation.z = Math.PI / 2;
+    backCap.position.set(-0.048, 0.145, 0);
+
+    // Spinning 4-blade turbine rotor
+    const rotorPivot = new THREE.Group();
+    rotorPivot.position.set(0.022, 0.145, 0);
+    const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.018, 0.028, 16)), createToonMaterial(0xf8fafc));
+    hub.rotation.z = Math.PI / 2;
+    rotorPivot.add(hub);
+    const bladeMat = createToonMaterial(0x38bdf8);
+    for (let b = 0; b < 4; b++) {
+      const bWrap = new THREE.Group();
+      bWrap.rotation.x = (b * Math.PI) / 2;
+      const blade = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.062, 0.024)), bladeMat);
+      blade.position.y = 0.036;
+      blade.rotation.y = 0.42;
+      bWrap.add(blade);
+      rotorPivot.add(bWrap);
+    }
+
+    // 3 LED wind-level indicator dots on stand front
+    const ledMats: THREE.MeshStandardMaterial[] = [];
+    for (let i = 0; i < 3; i++) {
+      const lm = track(
+        new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x22c55e, emissiveIntensity: i < 2 ? 1.4 : 0 })
+      );
+      ledMats.push(lm);
+      const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.007, 10, 8)), lm);
+      led.position.set(-0.025 + i * 0.025, 0.026, 0.056);
+      group.add(led);
+    }
+
+    // Animated airflow streamlines streaming out along +X
+    const streamGroup = new THREE.Group();
+    streamGroup.position.set(0.08, 0.145, 0);
+    const streams: THREE.Mesh[] = [];
+    const sMat = track(
+      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.55, depthWrite: false })
+    );
+    for (let s = 0; s < 6; s++) {
+      const sm = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.005, 0.005)), sMat);
+      const ang = (s / 6) * Math.PI * 2;
+      sm.userData.baseY = Math.sin(ang) * 0.044;
+      sm.userData.baseZ = Math.cos(ang) * 0.044;
+      sm.userData.phase = s * 0.17;
+      sm.userData.noOutline = true;
+      streamGroup.add(sm);
+      streams.push(sm);
+    }
+
+    group.add(stand, neck, housing, nozzleRim, backCap, rotorPivot, streamGroup);
+    group.userData.windSpeedLevel = 2; // Default Level 2 (Medium Wind 8.0 m/s) so students see immediate airflow!
+    group.userData.windLedMats = ledMats;
+
+    updateFn = (dt, elapsed) => {
+      const lvl = (group.userData.windSpeedLevel as number) ?? 0;
+      const spd = lvl === 0 ? 0 : lvl === 1 ? 8 : lvl === 2 ? 17 : 28;
+      rotorPivot.rotation.x += dt * spd;
+      ledMats.forEach((lm, idx) => {
+        lm.emissiveIntensity = idx < lvl ? 1.6 : 0;
+        lm.color.setHex(idx < lvl ? 0x4ade80 : 0x334155);
+      });
+      streamGroup.visible = lvl > 0;
+      if (lvl > 0) {
+        sMat.opacity = 0.28 + lvl * 0.14;
+        for (const sm of streams) {
+          const t = ((elapsed * (0.9 + lvl * 0.65) + (sm.userData.phase as number)) % 1);
+          sm.position.set(t * (0.55 + lvl * 0.18), (sm.userData.baseY as number) * (1 + t * 0.9), (sm.userData.baseZ as number) * (1 + t * 0.9));
+        }
+      }
+    };
+  } else if (id === 'paper_pieces') {
+    // 8 colorful lightweight origami paper pieces that flutter, lift & blow away in wind!
+    const paperCols = [0xff6b6b, 0xffd43b, 0x4dabf7, 0x69db7c, 0xda77f2, 0xffa94d, 0x63e6be, 0xf783ac];
+    const pieces: THREE.Mesh[] = [];
+    paperCols.forEach((col, i) => {
+      const p = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.036, 0.0018, 0.028)),
+        createToonMaterial(col)
+      );
+      const bx = -0.055 + (i % 4) * 0.036 + ((i % 2) * 0.008 - 0.004);
+      const bz = -0.028 + Math.floor(i / 4) * 0.048 + ((i % 3) * 0.005);
+      p.position.set(bx, 0.003 + (i % 3) * 0.0015, bz);
+      p.rotation.y = (i * 0.55) - 0.8;
+      p.userData.homePos = p.position.clone();
+      p.userData.homeYaw = p.rotation.y;
+      pieces.push(p);
+      group.add(p);
+    });
+    group.userData.isLightWindObject = true;
+    group.userData.lightKind = 'paper';
+    group.userData.windFlutter = 0;
+    updateFn = (dt, elapsed) => {
+      const fl = (group.userData.windFlutter as number) ?? 0;
+      if (fl > 0.02) {
+        pieces.forEach((p, idx) => {
+          const home = p.userData.homePos as THREE.Vector3;
+          p.position.y = home.y + Math.abs(Math.sin(elapsed * 14 + idx * 1.1)) * 0.065 * fl;
+          p.rotation.x = Math.sin(elapsed * 12 + idx) * 0.85 * fl;
+          p.rotation.z = Math.cos(elapsed * 11 + idx * 0.7) * 0.75 * fl;
+        });
+        group.userData.windFlutter = Math.max(0, fl - dt * 1.4);
+      } else {
+        pieces.forEach((p) => {
+          const home = p.userData.homePos as THREE.Vector3;
+          p.position.y += (home.y - p.position.y) * Math.min(1, dt * 8);
+          p.rotation.x *= Math.max(0, 1 - dt * 8);
+          p.rotation.z *= Math.max(0, 1 - dt * 8);
+        });
+      }
+    };
+  } else if (id === 'powder_pile') {
+    // Open salt/starch experimental powder mound on a thin paper sheet — blows & scatters if unshielded!
+    const sheet = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.11, 0.0014, 0.11)),
+      createToonMaterial(0xfefce8)
+    );
+    sheet.position.y = 0.001;
+    const mound = new THREE.Mesh(
+      track(new THREE.ConeGeometry(0.036, 0.028, 20)),
+      track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92 }))
+    );
+    mound.position.y = 0.015;
+    const grains: THREE.Mesh[] = [];
+    const gMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }));
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const r = 0.022 + (i % 4) * 0.008;
+      const gr = new THREE.Mesh(track(new THREE.SphereGeometry(0.0036, 7, 6)), gMat);
+      gr.position.set(Math.cos(a) * r, 0.004, Math.sin(a) * r);
+      gr.userData.homePos = gr.position.clone();
+      grains.push(gr);
+      group.add(gr);
+    }
+    group.add(sheet, mound);
+    group.userData.isLightWindObject = true;
+    group.userData.lightKind = 'powder';
+    group.userData.windFlutter = 0;
+    updateFn = (dt, elapsed) => {
+      const fl = (group.userData.windFlutter as number) ?? 0;
+      mound.scale.y = Math.max(0.32, 1 - fl * 0.55);
+      mound.scale.x = 1 + fl * 0.45;
+      mound.scale.z = 1 + fl * 0.45;
+      if (fl > 0.02) {
+        grains.forEach((gr, idx) => {
+          const home = gr.userData.homePos as THREE.Vector3;
+          gr.position.y = home.y + Math.abs(Math.sin(elapsed * 16 + idx * 0.9)) * 0.075 * fl;
+        });
+        group.userData.windFlutter = Math.max(0, fl - dt * 1.1);
+      } else {
+        grains.forEach((gr) => {
+          const home = gr.userData.homePos as THREE.Vector3;
+          gr.position.y += (home.y - gr.position.y) * Math.min(1, dt * 6);
+        });
+      }
+    };
+  } else if (id === 'plant_cell') {
+    // Anatomically accurate hexagonal cutaway 3D Plant Cell Model (replaces mismatched cartoon GLB!)
+    const wallShape = new THREE.Shape();
+    const rOuter = 0.098;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + Math.PI / 6;
+      const x = Math.cos(a) * rOuter;
+      const y = Math.sin(a) * rOuter;
+      if (i === 0) wallShape.moveTo(x, y);
+      else wallShape.lineTo(x, y);
+    }
+    wallShape.closePath();
+
+    // Rigid outer green Cell Wall (세포벽)
+    const wallGeo = track(
+      new THREE.ExtrudeGeometry(wallShape, { depth: 0.068, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.007, bevelSegments: 3 })
+    );
+    const cellWall = new THREE.Mesh(
+      wallGeo,
+      track(new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.45, metalness: 0.06 }))
+    );
+    cellWall.name = 'plant_cell_wall';
+    cellWall.rotation.x = -Math.PI / 2;
+    cellWall.position.y = 0.025;
+
+    // Inner Cell Membrane + pale green cytoplasm basin (세포막 · 세포질)
+    const memShape = new THREE.Shape();
+    const rInner = 0.084;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + Math.PI / 6;
+      const x = Math.cos(a) * rInner;
+      const y = Math.sin(a) * rInner;
+      if (i === 0) memShape.moveTo(x, y);
+      else memShape.lineTo(x, y);
+    }
+    memShape.closePath();
+    const membrane = new THREE.Mesh(
+      track(new THREE.ExtrudeGeometry(memShape, { depth: 0.064, bevelEnabled: false })),
+      track(new THREE.MeshStandardMaterial({ color: 0xc5e1a5, roughness: 0.52 }))
+    );
+    membrane.name = 'cell_membrane_cytoplasm';
+    membrane.rotation.x = -Math.PI / 2;
+    membrane.position.y = 0.032;
+
+    // Large translucent sky-blue Central Vacuole (중앙 액포)
+    const vacuole = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.044, 22, 16)),
+      track(createPhysicalGlassMaterial({ color: 0x67e8f9, transmission: 0.72, roughness: 0.12, ior: 1.36 }))
+    );
+    vacuole.name = 'central_vacuole';
+    vacuole.scale.set(1.25, 0.58, 0.92);
+    vacuole.position.set(0.016, 0.098, 0.012);
+    vacuole.userData.noOutline = true;
+
+    // Prominent purple spherical Nucleus + darker Nucleolus (핵 · 인)
+    const nucleus = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.027, 22, 18)),
+      track(new THREE.MeshStandardMaterial({ color: 0x7e22ce, roughness: 0.36, metalness: 0.08 }))
+    );
+    nucleus.name = 'cell_nucleus';
+    nucleus.position.set(-0.044, 0.104, -0.022);
+    const nucleolus = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.011, 14, 12)),
+      track(new THREE.MeshStandardMaterial({ color: 0x3b0764, roughness: 0.3 }))
+    );
+    nucleolus.name = 'cell_nucleus_core';
+    nucleolus.position.set(-0.042, 0.114, -0.018);
+
+    // 6 bright green oval Chloroplasts with internal grana stacks (엽록체)
+    const chloroMat = track(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.34, metalness: 0.05 }));
+    const granaMat = track(new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.4 }));
+    const chloroSpots: Array<[number, number, number]> = [
+      [-0.048, 0.099, 0.036],
+      [0.052, 0.099, -0.038],
+      [0.056, 0.099, 0.032],
+      [-0.008, 0.099, -0.056],
+      [0.012, 0.099, 0.058],
+      [-0.056, 0.099, 0.006]
+    ];
+    chloroSpots.forEach(([cx, cy, cz], idx) => {
+      const ch = new THREE.Mesh(track(new THREE.SphereGeometry(0.014, 14, 10)), chloroMat);
+      ch.name = `chloroplast_${idx + 1}`;
+      ch.scale.set(1.45, 0.58, 0.85);
+      ch.position.set(cx, cy, cz);
+      ch.rotation.y = idx * 0.9;
+      group.add(ch);
+      const gr = new THREE.Mesh(track(new THREE.CylinderGeometry(0.006, 0.006, 0.009, 10)), granaMat);
+      gr.name = `chloroplast_grana_${idx + 1}`;
+      gr.position.set(cx, cy + 0.005, cz);
+      group.add(gr);
+    });
+
+    // 3 warm orange Mitochondria (미토콘드리아)
+    const mitoMat = track(new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 }));
+    for (const [mx, mz, rot] of [
+      [-0.022, 0.046, 0.5],
+      [0.046, -0.008, -0.7],
+      [-0.014, -0.032, 1.1]
+    ] as const) {
+      const mito = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.006, 0.014, 6, 10)), mitoMat);
+      mito.name = 'mitochondria';
+      mito.rotation.set(Math.PI / 2, rot, 0);
+      mito.position.set(mx, 0.10, mz);
+      group.add(mito);
+    }
+
+    // Museum-style classroom display base pedestal
+    const pedestal = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.088, 0.098, 0.022, 24)),
+      createToonMaterial(0x1e293b)
+    );
+    pedestal.position.y = 0.011;
+    group.add(pedestal, cellWall, membrane, vacuole, nucleus, nucleolus);
+  } else if (id === 'flower_anatomy') {
+    // Anatomically accurate 3D Longitudinal Cutaway Flower Model (replaces weird cartoon GLB!)
+    const stand = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.064, 0.074, 0.018, 22)),
+      createToonMaterial(0x1e293b)
+    );
+    stand.position.y = 0.009;
+    const stem = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.010, 0.012, 0.095, 14)),
+      track(new THREE.MeshStandardMaterial({ color: 0x3f8f3d, roughness: 0.52 }))
+    );
+    stem.name = 'flower_stem';
+    stem.position.y = 0.062;
+
+    // Swollen green Receptacle (꽃받기) + 5 curved Sepals (꽃받침)
+    const receptacle = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.024, 18, 14)),
+      track(new THREE.MeshStandardMaterial({ color: 0x4caf50, roughness: 0.48 }))
+    );
+    receptacle.name = 'flower_sepal_receptacle';
+    receptacle.scale.set(1.1, 0.72, 1.1);
+    receptacle.position.y = 0.112;
+
+    const sepalMat = track(new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.5, side: THREE.DoubleSide }));
+    for (let s = 0; s < 5; s++) {
+      const ang = (s / 5) * Math.PI * 2 + 0.3;
+      const sep = new THREE.Mesh(track(new THREE.ConeGeometry(0.016, 0.056, 8)), sepalMat);
+      sep.name = `sepal_${s + 1}`;
+      sep.scale.set(1, 1, 0.32);
+      sep.position.set(Math.cos(ang) * 0.036, 0.106, Math.sin(ang) * 0.036);
+      sep.rotation.set(Math.sin(ang) * 1.18, -ang, -Math.cos(ang) * 1.18);
+      group.add(sep);
+    }
+
+    // 5 sculpted curved coral-pink Petals (꽃잎 — front petal omitted slightly for cutaway view of ovary!)
+    const petalMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xbe185d, emissiveIntensity: 0.08, roughness: 0.38, side: THREE.DoubleSide })
+    );
+    for (let p = 0; p < 5; p++) {
+      const ang = -0.35 + (p / 4) * (Math.PI * 1.38) + Math.PI * 0.15;
+      const pWrap = new THREE.Group();
+      pWrap.position.y = 0.122;
+      pWrap.rotation.y = ang;
+      const petal = new THREE.Mesh(track(new THREE.SphereGeometry(0.044, 16, 14)), petalMat);
+      petal.name = `petal_${p + 1}`;
+      petal.scale.set(0.74, 1.38, 0.14);
+      petal.position.set(0, 0.046, -0.046);
+      petal.rotation.x = -0.58;
+      pWrap.add(petal);
+      group.add(pWrap);
+    }
+
+    // Central Pistil (암술): swollen cutaway Ovary (씨방) + 6 cream Ovules (밑씨) + Style (암술대) + Stigma (암술머리)
+    const ovaryOuter = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.025, 20, 16, 0, Math.PI * 1.35)),
+      track(new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.42, side: THREE.DoubleSide }))
+    );
+    ovaryOuter.name = 'pistil_ovary';
+    ovaryOuter.scale.set(1.0, 1.28, 1.0);
+    ovaryOuter.rotation.y = Math.PI * 0.82;
+    ovaryOuter.position.y = 0.142;
+
+    const ovuleMat = track(new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.35 }));
+    for (let ov = 0; ov < 6; ov++) {
+      const col = ov % 2 === 0 ? -0.008 : 0.008;
+      const row = 0.128 + Math.floor(ov / 2) * 0.013;
+      const ovule = new THREE.Mesh(track(new THREE.SphereGeometry(0.0052, 10, 8)), ovuleMat);
+      ovule.name = `pistil_ovule_${ov + 1}`;
+      ovule.position.set(col, row, 0.006);
+      group.add(ovule);
+    }
+
+    const style = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.006, 0.008, 0.068, 12)),
+      track(new THREE.MeshStandardMaterial({ color: 0xbef264, roughness: 0.4 }))
+    );
+    style.name = 'pistil_style';
+    style.position.y = 0.198;
+
+    const stigma = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.013, 14, 12)),
+      track(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }))
+    );
+    stigma.name = 'pistil_stigma';
+    stigma.scale.set(1.25, 0.72, 1.25);
+    stigma.position.y = 0.236;
+
+    // 6 slender Stamens (수술: 수술대 + 황금색 꽃밥/꽃가루)
+    const filMat = track(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.45 }));
+    const antherMat = track(new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 }));
+    for (let st = 0; st < 6; st++) {
+      const ang = (st / 6) * Math.PI * 2 + 0.25;
+      const sWrap = new THREE.Group();
+      sWrap.position.y = 0.125;
+      sWrap.rotation.y = ang;
+      const filament = new THREE.Mesh(track(new THREE.CylinderGeometry(0.0024, 0.003, 0.088, 8)), filMat);
+      filament.name = `stamen_filament_${st + 1}`;
+      filament.position.set(0.026, 0.044, 0);
+      filament.rotation.z = -0.32;
+      const anther = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.0062, 0.012, 6, 10)), antherMat);
+      anther.name = `stamen_anther_${st + 1}`;
+      anther.position.set(0.042, 0.086, 0);
+      anther.rotation.z = 0.45;
+      sWrap.add(filament, anther);
+      group.add(sWrap);
+    }
+
+    group.add(stand, stem, receptacle, ovaryOuter, style, stigma);
   } else {
     return null;
   }

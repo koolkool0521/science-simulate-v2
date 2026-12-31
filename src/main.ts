@@ -615,6 +615,9 @@ const hud = new HudController(appRoot, {
     onToggleBotanyPhoto: () => {
       sceneD?.toggleBotanyPhotosynthesis();
       refreshAll(false);
+    },
+    onOpenOpticalMicroscope: (specimenId) => {
+      hud.openOpticalMicroscope(specimenId);
     }
   },
   manifestActions: {
@@ -745,6 +748,52 @@ const hud = new HudController(appRoot, {
         hud.showToast('🧲 자석·침핀·철가루·클립·나침반 세트를 꺼냈습니다! 자석을 가까이 드래그해 보세요.');
         refreshAll(false);
       });
+    },
+    onSpawnWindKit: () => {
+      soundManager.play('spawn');
+      void sceneA?.spawnWindExperimentKit().then(() => {
+        hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+        engineA.recordExternalEvent({
+          code: 'WIND_KIT',
+          messageKo: '💨 전동 바람 발생기 · 색종이 조각 · 실험 가루 더미를 수레 앞에 배치했습니다! 바람 세기를 조절하거나 무거운 물체로 바람을 막아 보세요.',
+          severity: 'info'
+        });
+        hud.showToast('💨 바람 실험 세트를 배치했습니다! 수레가 밀리고 가벼운 종이·가루가 날아갑니다.');
+        refreshAll(false);
+      });
+    },
+    onSetWindBlowerSpeed: (level) => {
+      soundManager.play('switch');
+      sceneA?.setWindBlowerSpeed(level);
+      const speedKo = level === 0 ? '정지 (0 m/s)' : level === 1 ? '약풍 (4.2 m/s)' : level === 2 ? '중풍 (8.2 m/s)' : '강풍 (12.6 m/s)';
+      engineA.recordExternalEvent({
+        code: 'WIND_SPEED',
+        messageKo: `💨 전동 바람 발생기 세기 변경: ${speedKo}`,
+        severity: 'info'
+      });
+      refreshAll(false);
+    },
+    getWindBlowerSpeed: () => sceneA?.getWindBlowerSpeed() ?? 0,
+    onSyringeAirBlast: (syringeId) => {
+      const ok = sceneA?.triggerSyringeAirBlast(syringeId);
+      if (ok) {
+        engineA.recordExternalEvent({
+          code: 'SYRINGE_AIR_BLAST',
+          messageKo: '💨 주사기 피스톤을 빠르게 밀어 압축 공기를 발사했습니다! 앞쪽 수레와 가벼운 물체에 바람 힘이 전달됩니다.',
+          severity: 'info'
+        });
+        hud.showToast('💨 주사기에서 강한 바람을 발사했습니다!');
+        refreshAll(false);
+      }
+    },
+    onRecordMicroscopeFocus: (summaryKo) => {
+      engineA.recordExternalEvent({
+        code: 'MICROSCOPE_OBSERVE',
+        messageKo: summaryKo,
+        severity: 'info'
+      });
+      hud.showToast('✨ 현미경 초점이 선명하게 맞았습니다!');
+      refreshAll(false);
     }
   }
 });
@@ -909,6 +958,15 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
   },
   onEngineThermalSync: (id, nextTempC, evaporated_g) => {
     engineA.applyLiveThermalDelta(id, nextTempC, evaporated_g);
+  },
+  onWindPushCart: (cartId, deltaPos_m, accel_m_s2) => {
+    const st = engineA.getState();
+    const cart = st.objects.find((o) => o.id === cartId);
+    if (!cart) return;
+    const prevPos = cart.meta.position_m ?? 0;
+    const nextPos = Math.max(-0.55, Math.min(1.65, prevPos + deltaPos_m));
+    cart.meta.position_m = nextPos;
+    cart.meta.accel_m_s2 = Number(accel_m_s2.toFixed(2));
   }
 });
 

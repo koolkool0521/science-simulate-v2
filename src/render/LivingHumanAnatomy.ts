@@ -35,6 +35,8 @@ export interface OrganCurriculumCard {
   gradeTag: string;
   summaryKo: string;
   liveActionKo: string;
+  connectionFlowKo: string;
+  networkImageUrl: string;
 }
 
 export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
@@ -44,7 +46,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '자극과 반응',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '감각기관이 받아들인 자극을 신경을 통해 전달받아 판단하고, 근육에 움직이라고 명령을 내려요.',
-    liveActionKo: '황금빛 전기 신호가 감각신경 → 척수 → 뇌 → 운동신경으로 전달됩니다.'
+    liveActionKo: '황금빛 전기 신호가 감각신경 → 척수 → 뇌 → 운동신경으로 전달됩니다.',
+    connectionFlowKo: '눈·피부(감각기관) ➔ 감각신경 ➔ 척수·뇌(판단) ➔ 운동신경 ➔ 팔·다리 근육(반응)',
+    networkImageUrl: '/textures/anatomy/organ_nervous_muscular_network.jpg'
   },
   heart: {
     id: 'heart',
@@ -52,7 +56,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '순환기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '펌프처럼 규칙적으로 수축과 이완을 반복하며 혈액을 온몸으로 보내고 다시 받아들여요.',
-    liveActionKo: '2박자(수축·이완)로 뛰며 빨간 동맥혈(산소 풍부)과 파란 정맥혈을 순환시켜요.'
+    liveActionKo: '2박자(수축·이완)로 뛰며 빨간 동맥혈(산소 풍부)과 파란 정맥혈을 순환시켜요.',
+    connectionFlowKo: '심장(우심실) ➔ 폐(산소 공급) ➔ 심장(좌심실) ➔ 온몸 동맥(영양·산소 배달) ➔ 정맥 ➔ 심장',
+    networkImageUrl: '/textures/anatomy/organ_circulatory_network.jpg'
   },
   lungs: {
     id: 'lungs',
@@ -60,7 +66,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '호흡기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '들숨 때 가로막이 내려가고 갈비뼈가 올라가며 폐가 부풀어 산소를 들이마시고, 날숨 때 이산화탄소를 내보내요.',
-    liveActionKo: '가로막·갈비뼈·폐가 호흡 주기에 맞춰 함께 팽창하고 수축합니다.'
+    liveActionKo: '가로막·갈비뼈·폐가 호흡 주기에 맞춰 함께 팽창하고 수축합니다.',
+    connectionFlowKo: '코·기관지 ➔ 폐(폐포) ⇄ 모세혈관(산소·이산화탄소 교환) ➔ 심장·온몸 순환',
+    networkImageUrl: '/textures/anatomy/organ_circulatory_network.jpg'
   },
   stomach: {
     id: 'stomach',
@@ -68,7 +76,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '소화기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '입→식도→위→작은창자→큰창자를 거치며 음식물을 잘게 부수고 영양소를 흡수해요.',
-    liveActionKo: '위가 꿈틀운동(연동운동)을 하며 음식물 덩어리를 작은창자로 보냅니다.'
+    liveActionKo: '위가 꿈틀운동(연동운동)을 하며 음식물 덩어리를 작은창자로 보냅니다.',
+    connectionFlowKo: '입 ➔ 식도 ➔ 위(소화액) ➔ 작은창자(영양소 흡수·혈액 전달) ➔ 큰창자(물 흡수) ➔ 항문',
+    networkImageUrl: '/textures/anatomy/organ_digestive_excretory_network.jpg'
   },
   liver: {
     id: 'liver',
@@ -76,7 +86,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '소화 돕는 기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '소화를 돕는 쓸개즙과 이자액을 만들어 음식물 속 영양소가 잘 분해되도록 도와요.',
-    liveActionKo: '위와 작은창자 사이에서 소화액을 공급하는 핵심 보조 기관이에요.'
+    liveActionKo: '위와 작은창자 사이에서 소화액을 공급하는 핵심 보조 기관이에요.',
+    connectionFlowKo: '간(쓸개즙 생성) ➔ 쓸개(저장) ➔ 작은창자(십이지장 연결 · 지방 소화 도움)',
+    networkImageUrl: '/textures/anatomy/organ_digestive_excretory_network.jpg'
   },
   kidneys: {
     id: 'kidneys',
@@ -84,7 +96,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '배설기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '혈액 속 노폐물을 걸러 오줌을 만들고, 오줌관을 통해 방광에 모았다가 몸 밖으로 내보내요.',
-    liveActionKo: '좌우 콩팥에서 걸러진 노폐물 방울이 오줌관을 따라 방광으로 내려갑니다.'
+    liveActionKo: '좌우 콩팥에서 걸러진 노폐물 방울이 오줌관을 따라 방광으로 내려갑니다.',
+    connectionFlowKo: '온몸 혈액(노폐물 포함) ➔ 좌·우 콩팥(여과) ➔ 오줌관 ➔ 방광(저장) ➔ 요도 배출',
+    networkImageUrl: '/textures/anatomy/organ_digestive_excretory_network.jpg'
   },
   muscles: {
     id: 'muscles',
@@ -92,7 +106,9 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
     systemKo: '운동기관',
     gradeTag: '초등 6-2 4단원',
     summaryKo: '뼈는 몸을 지탱하고 장기를 보호하며, 근육은 뼈에 붙어 수축(짧고 굵어짐)·이완(길고 얇아짐)하며 관절을 움직여요.',
-    liveActionKo: '팔을 굽히면 안쪽 근육(이두근)이 볼록 수축하고, 바깥쪽 근육(삼두근)이 늘어납니다.'
+    liveActionKo: '팔을 굽히면 안쪽 근육(이두근)이 볼록 수축하고, 바깥쪽 근육(삼두근)이 늘어납니다.',
+    connectionFlowKo: '뇌·운동신경 명령 ➔ 위팔 이두근 수축 · 삼두근 이완 ➔ 팔꿈치 관절 굽힘',
+    networkImageUrl: '/textures/anatomy/organ_nervous_muscular_network.jpg'
   }
 };
 

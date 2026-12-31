@@ -277,17 +277,23 @@ export class AssetManager {
     selRing.raycast = () => {};
     wrapper.add(selRing);
 
-    if (entry.type === 'procedural') {
+    // High-accuracy custom scientific 3D cutaway models replacing generic mismatched cartoon GLBs!
+    if (entry.type === 'procedural' || entry.id === 'plant_cell' || entry.id === 'flower_anatomy') {
       const ctrl = createProceduralApparatus(entry.id);
       if (ctrl) {
         wrapper.add(ctrl.group);
+        const glbCtrl =
+          entry.id === 'plant_cell' || entry.id === 'flower_anatomy'
+            ? new GlbActionController(entry.id, wrapper, ctrl.group)
+            : undefined;
         return {
           instanceId,
           assetId: entry.id,
           entry,
           group: wrapper,
           isPlaceholder: false,
-          proceduralCtrl: ctrl
+          proceduralCtrl: ctrl,
+          glbCtrl
         };
       }
     }

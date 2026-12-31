@@ -21,6 +21,12 @@ import {
 } from '../src/core/chemistry.ts';
 import { ClassroomStore } from '../src/core/classroom.ts';
 import { DEFAULT_CIRCUIT_CONFIG, solveCircuitCorner } from '../src/core/circuitSim.ts';
+import {
+  createDefaultMicroscopeState,
+  evaluateMicroscopeOptics,
+  MICROSCOPE_SPECIMENS
+} from '../src/core/microscopeSim.ts';
+import { computeWindCartAccel_m_s2, evaluateWindOnTarget } from '../src/core/windPhysics.ts';
 import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.ts';
 import {
   equatorialToKoreaAltAz,
@@ -1014,6 +1020,73 @@ test('E9: Magnetism materials (steel pins/iron filings/clips/resistor) & Circuit
   });
   assert.equal(shortM.isShortCircuit, true);
   assert.equal(shortM.isOverheated, true);
+});
+
+// 24. Optical Microscope Focus/Magnification Optics, 8 Textbook Specimens, Organ Network Images & Wind Shielding Physics
+test('E10: Optical Microscope coarse/fine focus + 8 specimen textures + Wind cart/light-object shielding physics', () => {
+  // 1. All 8 microscopy specimens + 3 organ connection network diagrams + 3 wind tool thumbnails exist on disk
+  assert.equal(MICROSCOPE_SPECIMENS.length, 8);
+  for (const sp of MICROSCOPE_SPECIMENS) {
+    assert.equal(fs.existsSync(`public${sp.imageUrl}`), true, `Missing microscopy image: public${sp.imageUrl}`);
+    assert.ok(sp.structures.length >= 2, `Specimen ${sp.id} must have >=2 labeled structures`);
+  }
+  for (const img of [
+    'public/textures/anatomy/organ_circulatory_network.jpg',
+    'public/textures/anatomy/organ_digestive_excretory_network.jpg',
+    'public/textures/anatomy/organ_nervous_muscular_network.jpg',
+    'public/textures/tools/wind_blower.jpg',
+    'public/textures/tools/paper_pieces.jpg',
+    'public/textures/tools/powder_pile.jpg'
+  ]) {
+    assert.equal(fs.existsSync(img), true, `Missing generated scientific texture: ${img}`);
+  }
+
+  // 2. Optical microscope: out-of-focus -> coarse focus -> fine focus -> razor sharp; 400x has narrower DoF than 40x!
+  const defState = createDefaultMicroscopeState('onion_epidermis');
+  const blurry = evaluateMicroscopeOptics(defState);
+  assert.ok(blurry.blur_px > 2, 'Initial microscope view should start slightly out-of-focus');
+  assert.equal(blurry.isInFocus, false);
+
+  const focused400 = evaluateMicroscopeOptics({
+    ...defState,
+    magnification: 400,
+    coarseKnob: blurry.specimen.optimalCoarse,
+    fineKnob: blurry.specimen.optimalFine
+  });
+  assert.equal(focused400.isInFocus, true);
+  assert.equal(focused400.blur_px, 0);
+  assert.equal(focused400.sharpness_pct, 100);
+  assert.ok(focused400.depthOfField < blurry.depthOfField, '400x must have thinner depth of field than 40x');
+  assert.ok(focused400.zoomScale > blurry.zoomScale);
+
+  // 3. Wind aerodynamics: heavier cart accelerates slower under same wind speed
+  const aLight = computeWindCartAccel_m_s2(10, 150);
+  const aHeavy = computeWindCartAccel_m_s2(10, 450);
+  assert.ok(aLight > aHeavy && aHeavy > 0);
+
+  // 4. Wind shielding physics: exposed paper blows away; inside beaker stays safe; shielded behind heavy scale stays safe!
+  const blower = {
+    id: 'blower-1',
+    x: -1.0,
+    z: 0,
+    dirX: 1,
+    dirZ: 0,
+    speed_m_s: 10,
+    coneHalfAngleRad: 0.45,
+    maxRange_m: 1.5
+  };
+  const exposedPaper = { id: 'paper-1', labelKo: '색종이', x: -0.3, z: 0.02, isContained: false };
+  const evBlown = evaluateWindOnTarget(blower, exposedPaper, []);
+  assert.equal(evBlown.status, 'blown');
+  assert.ok(evBlown.pushSpeed_m_s > 0.2);
+
+  const evContained = evaluateWindOnTarget(blower, { ...exposedPaper, isContained: true }, []);
+  assert.equal(evContained.status, 'contained_safe');
+
+  const heavyScale = { id: 'scale-1', labelKo: '전자저울', x: -0.65, z: 0.01, radius_m: 0.12, isHeavy: true };
+  const evShielded = evaluateWindOnTarget(blower, exposedPaper, [heavyScale]);
+  assert.equal(evShielded.status, 'shielded_safe');
+  assert.equal(evShielded.shieldedByLabelKo, '전자저울');
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

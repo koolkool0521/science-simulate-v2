@@ -5,6 +5,12 @@ import {
   type MaterialThermalProfile,
   stepMaterialThermodynamics
 } from '../core/materialPhysics.ts';
+import {
+  computeWindCartAccel_m_s2,
+  evaluateWindOnTarget,
+  type WindBlocker,
+  type WindSource
+} from '../core/windPhysics.ts';
 import { soundManager } from '../core/soundManager.ts';
 import type { LabObject } from '../core/types.ts';
 import type { SpawnedManifestInstance } from './AssetManager.ts';
@@ -59,6 +65,7 @@ export interface ToolInteractionCallbacks {
   onStateChanged?: () => void;
   onManifestLiquidEvaporated?: (instanceId: string, nextFraction: number) => void;
   onEngineThermalSync?: (id: string, nextTempC: number, evaporated_g: number) => void;
+  onWindPushCart?: (cartId: string, deltaPos_m: number, accel_m_s2: number, windSpeed_m_s: number) => void;
 }
 
 const HEATABLE_VESSEL_IDS = new Set([
@@ -90,6 +97,13 @@ export class ToolInteractionSystem {
   private hudRefreshAccum = 0;
   private magneticSnapCooldown = new Map<string, number>();
   private attachedFerro = new Map<string, { magnetKey: string; offset: THREE.Vector3 }>();
+  private windAlertCooldown = new Map<string, number>();
+  private windCartVelocity = new Map<string, number>();
+  private transientWindBursts: Array<{
+    source: WindSource;
+    ttl: number;
+    mesh: THREE.Mesh;
+  }> = [];
 
   private flameGeo = new THREE.ConeGeometry(0.028, 0.095, 10);
 
@@ -117,6 +131,46 @@ export class ToolInteractionSystem {
 
   isHeatableVessel(assetId: string): boolean {
     return HEATABLE_VESSEL_IDS.has(assetId);
+  }
+
+  /**
+   * Fires a visible high-speed 3D air-puff jet from a Syringe nozzle so students can blow
+   * lab carts, paper pieces, and loose powders with air pressure!
+   */
+  triggerSyringeAirBlast(origin: THREE.Vector3, dirX: number, dirZ: number, speed_m_s = 11.5): void {
+    const len = Math.max(0.001, Math.hypot(dirX, dirZ));
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const puffGeo = new THREE.ConeGeometry(0.11, 0.56, 16, 1, true);
+    puffGeo.rotateZ(-Math.PI / 2);
+    puffGeo.translate(0.28, 0, 0);
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const puffMesh = new THREE.Mesh(puffGeo, puffMat);
+    puffMesh.position.set(origin.x, TABLE_TOP_Y + 0.08, origin.z);
+    puffMesh.rotation.y = Math.atan2(-nz, nx);
+    this.scene.add(puffMesh);
+    soundManager.play('zoom');
+
+    this.transientWindBursts.push({
+      source: {
+        id: `syringe-blast-${Date.now()}`,
+        x: origin.x,
+        z: origin.z,
+        dirX: nx,
+        dirZ: nz,
+        speed_m_s,
+        coneHalfAngleRad: 0.52,
+        maxRange_m: 1.05
+      },
+      ttl: 0.55,
+      mesh: puffMesh
+    });
   }
 
   spawnBenchAlcoholFire(x: number, z: number, sourceLabelKo: string): void {
@@ -1082,6 +1136,186 @@ export class ToolInteractionSystem {
     } else if (this.rainbowGroup) {
       this.rainbowGroup.visible = false;
     }
+
+    // 8. Wind Blower Machine & Syringe Air-Blast Physics (Cart Propulsion + Light Object Blowing & Heavy Shielding!)
+    const windSources: WindSource[] = [];
+    for (const inst of allManifests.values()) {
+      if (inst.assetId !== 'wind_blower') continue;
+      const lvl = (inst.group.userData.windSpeedLevel as number) ?? 0;
+      if (lvl <= 0) continue;
+      const speed_m_s = lvl === 1 ? 4.2 : lvl === 2 ? 8.2 : 12.6;
+      const yaw = inst.group.rotation.y;
+      windSources.push({
+        id: inst.instanceId,
+        x: inst.group.position.x,
+        z: inst.group.position.z,
+        dirX: Math.cos(yaw),
+        dirZ: -Math.sin(yaw),
+        speed_m_s,
+        coneHalfAngleRad: 0.46,
+        maxRange_m: 1.55
+      });
+    }
+
+    // Step transient syringe air-blast puffs
+    for (let i = this.transientWindBursts.length - 1; i >= 0; i--) {
+      const b = this.transientWindBursts[i];
+      b.ttl -= safeDt;
+      if (b.ttl <= 0) {
+        this.scene.remove(b.mesh);
+        b.mesh.geometry.dispose();
+        (b.mesh.material as THREE.Material).dispose();
+        this.transientWindBursts.splice(i, 1);
+      } else {
+        const mat = b.mesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.min(0.55, b.ttl * 1.1);
+        b.mesh.scale.setScalar(1 + (0.55 - b.ttl) * 0.9);
+        windSources.push(b.source);
+      }
+    }
+
+    if (windSources.length > 0) {
+      // Collect heavy wind blockers (vessels, scales, hotplates, magnets, microscope, stands)
+      const blockers: WindBlocker[] = [];
+      const vesselPositions: Array<{ x: number; z: number; labelKo: string }> = [];
+
+      for (const eng of engineObjects) {
+        const t = eng.obj.type;
+        if (['beaker', 'cup', 'evaporating_dish'].includes(t)) {
+          vesselPositions.push({ x: eng.group.position.x, z: eng.group.position.z, labelKo: eng.obj.label });
+        }
+        if (['scale', 'hotplate', 'beaker', 'reagent_bottle', 'gas_collector', 'battery', 'magnet', 'optical_bench'].includes(t)) {
+          blockers.push({
+            id: eng.id,
+            labelKo: eng.obj.label,
+            x: eng.group.position.x,
+            z: eng.group.position.z,
+            radius_m: t === 'scale' || t === 'hotplate' ? 0.12 : 0.075,
+            isHeavy: true
+          });
+        }
+      }
+      for (const inst of allManifests.values()) {
+        if (['beaker_50', 'beaker_100', 'beaker_250', 'beaker_500', 'erlenmeyer_flask', 'petri_dish'].includes(inst.assetId)) {
+          vesselPositions.push({ x: inst.group.position.x, z: inst.group.position.z, labelKo: inst.entry.name });
+        }
+        if (
+          ![
+            'wind_blower',
+            'paper_pieces',
+            'powder_pile',
+            'glass_slide',
+            'steel_pins',
+            'steel_clips',
+            'spoon_spatula'
+          ].includes(inst.assetId)
+        ) {
+          blockers.push({
+            id: inst.instanceId,
+            labelKo: inst.entry.name,
+            x: inst.group.position.x,
+            z: inst.group.position.z,
+            radius_m: Math.max(0.065, Math.min(0.14, inst.entry.targetHeightM * 0.42)),
+            isHeavy: true
+          });
+        }
+      }
+
+      // 8a. Wind pushing Engine Lab Carts (바람으로 수레 밀기!)
+      for (const eng of engineObjects) {
+        if (eng.obj.type !== 'cart') continue;
+        let maxAccel = 0;
+        let pushSign = 1;
+        let topWind = 0;
+        for (const ws of windSources) {
+          const ev = evaluateWindOnTarget(
+            ws,
+            { id: eng.id, labelKo: eng.obj.label, x: eng.group.position.x, z: eng.group.position.z, isContained: false },
+            blockers
+          );
+          if (ev.status === 'blown') {
+            const totalMassG = Math.max(120, eng.obj.tare_g + eng.obj.contents.reduce((s, c) => s + c.mass_g, 0));
+            const a = computeWindCartAccel_m_s2(ev.effectiveSpeed_m_s, totalMassG);
+            if (a > maxAccel) {
+              maxAccel = a;
+              pushSign = ev.pushDirX >= 0 ? 1 : -1;
+              topWind = ev.effectiveSpeed_m_s;
+            }
+          }
+        }
+        if (maxAccel > 0.04) {
+          const prevV = this.windCartVelocity.get(eng.id) ?? 0;
+          const nextV = Math.max(-1.6, Math.min(1.6, prevV + pushSign * maxAccel * safeDt));
+          this.windCartVelocity.set(eng.id, nextV);
+          const deltaPos = nextV * safeDt * 0.55;
+          if (Math.abs(deltaPos) > 0.0004) {
+            this.callbacks.onWindPushCart?.(eng.id, deltaPos, maxAccel, topWind);
+          }
+        } else {
+          const prevV = this.windCartVelocity.get(eng.id) ?? 0;
+          if (Math.abs(prevV) > 0.01) {
+            this.windCartVelocity.set(eng.id, prevV * Math.max(0, 1 - safeDt * 4));
+          }
+        }
+      }
+
+      // 8b. Light Objects (paper_pieces, powder_pile) blown away UNLESS inside a vessel or shielded behind a heavy blocker!
+      for (const inst of allManifests.values()) {
+        if (!inst.group.userData.isLightWindObject) continue;
+        const insideVessel = vesselPositions.find(
+          (vp) => Math.hypot(vp.x - inst.group.position.x, vp.z - inst.group.position.z) < 0.09
+        );
+        for (const ws of windSources) {
+          const ev = evaluateWindOnTarget(
+            ws,
+            {
+              id: inst.instanceId,
+              labelKo: inst.entry.name,
+              x: inst.group.position.x,
+              z: inst.group.position.z,
+              isContained: Boolean(insideVessel)
+            },
+            blockers
+          );
+          if (ev.status === 'blown') {
+            inst.group.userData.windFlutter = Math.min(1.4, ((inst.group.userData.windFlutter as number) ?? 0) + safeDt * 4.5);
+            const nx = Math.max(-1.95, Math.min(1.95, inst.group.position.x + ev.pushDirX * ev.pushSpeed_m_s * safeDt));
+            const nz = Math.max(-0.72, Math.min(0.72, inst.group.position.z + ev.pushDirZ * ev.pushSpeed_m_s * safeDt));
+            inst.group.position.x = nx;
+            inst.group.position.z = nz;
+            inst.group.rotation.y += safeDt * 2.8;
+            const lastT = this.windAlertCooldown.get(inst.instanceId) ?? -99;
+            if (elapsed - lastT > 3.2) {
+              this.windAlertCooldown.set(inst.instanceId, elapsed);
+              this.callbacks.onAlert?.(
+                `💨 바람(${ev.effectiveSpeed_m_s.toFixed(1)} m/s)에 [${inst.entry.name}]이(가) 날아갔습니다! (비커에 넣거나 무거운 물체 뒤에 놓으면 막아집니다)`,
+                'warning'
+              );
+            }
+          } else if (ev.status === 'shielded_safe') {
+            const key = `shield-${inst.instanceId}`;
+            const lastT = this.windAlertCooldown.get(key) ?? -99;
+            if (elapsed - lastT > 4.5) {
+              this.windAlertCooldown.set(key, elapsed);
+              this.callbacks.onAlert?.(
+                `🛡️ 무거운 물체([${ev.shieldedByLabelKo}])가 바람을 막아주어 [${inst.entry.name}]이(가) 날아가지 않았습니다!`,
+                'info'
+              );
+            }
+          } else if (ev.status === 'contained_safe' && insideVessel) {
+            const key = `cont-${inst.instanceId}`;
+            const lastT = this.windAlertCooldown.get(key) ?? -99;
+            if (elapsed - lastT > 4.5) {
+              this.windAlertCooldown.set(key, elapsed);
+              this.callbacks.onAlert?.(
+                `🛡️ [${inst.entry.name}]이(가) [${insideVessel.labelKo}] 안에 들어있어 바람에 날아가지 않았습니다!`,
+                'info'
+              );
+            }
+          }
+        }
+      }
+    }
   }
 
   dispose(): void {
@@ -1103,6 +1337,12 @@ export class ToolInteractionSystem {
       this.scene.remove(this.pourStreamMesh);
       this.pourStreamMesh = null;
     }
+    for (const b of this.transientWindBursts) {
+      this.scene.remove(b.mesh);
+      b.mesh.geometry.dispose();
+      (b.mesh.material as THREE.Material).dispose();
+    }
+    this.transientWindBursts = [];
     this.flameGeo.dispose();
   }
 }
