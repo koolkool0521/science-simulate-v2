@@ -24,6 +24,7 @@ import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.t
 import {
   equatorialToKoreaAltAz,
   getVisibleKoreaConstellations,
+  KOREA_CONSTELLATIONS,
   SOLAR_MOONS,
   SOLAR_SYSTEM_BODIES
 } from '../src/core/solarSystemData.ts';
@@ -925,6 +926,12 @@ test('E8: Solar System 8 planets + textures + curriculum cards & Korea 37.5N tim
   astroSim.execute({ action: 'select_planet', planetId: 'jupiter' });
   astroSim.execute({ action: 'select_moon', moonId: 'io' });
   assert.equal(astroSim.getState().selectedMoonId, 'io');
+
+  // 26 K-12 constellations (Elementary + Middle + High School Earth Science zodiac/galaxies/clusters)
+  assert.ok(KOREA_CONSTELLATIONS.length >= 26, `Expected >=26 K-12 constellations, got ${KOREA_CONSTELLATIONS.length}`);
+  for (const reqId of ['andromeda', 'sagittarius', 'taurus', 'auriga', 'virgo', 'cepheus', 'draco', 'canis_minor']) {
+    assert.ok(KOREA_CONSTELLATIONS.some((c) => c.id === reqId), `Missing K-12 constellation: ${reqId}`);
+  }
 
   // Polaris must stay fixed near Seoul latitude (37.5°N) at any month & hour!
   for (const [m, h] of [

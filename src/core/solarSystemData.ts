@@ -904,6 +904,273 @@ export const KOREA_CONSTELLATIONS: ConstellationDef[] = [
       [1, 2],
       [3, 2]
     ]
+  },
+  // === 중·고등 과학과 교육과정 확장 별자리 (황도 12궁 · 북쪽 주극성 · 겨울/봄/여름/가을 핵심 별자리) ===
+  {
+    id: 'cepheus',
+    nameKo: '세페우스자리',
+    seasonKo: '연중(북쪽)',
+    colorHex: '#a5b4fc',
+    descKo: '오각형 집 모양의 북쪽 주극성! 카시오페이아 옆에서 북극성을 중심으로 연중 회전해요. (고등 지구과학: 세페이드 변광성 δ Cep)',
+    stars: [
+      { nameKo: '알데라민', ra_hr: 21.31, dec_deg: 62.58, mag: 2.45 },
+      { ra_hr: 21.48, dec_deg: 70.56, mag: 3.23 },
+      { ra_hr: 23.66, dec_deg: 77.63, mag: 3.21 },
+      { nameKo: '델타 세페이', ra_hr: 22.49, dec_deg: 58.42, mag: 4.07 },
+      { ra_hr: 22.18, dec_deg: 58.2, mag: 3.35 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 0],
+      [1, 4]
+    ]
+  },
+  {
+    id: 'draco',
+    nameKo: '용자리',
+    seasonKo: '연중(북쪽)',
+    colorHex: '#86efac',
+    descKo: '작은곰자리와 큰곰자리 사이를 길게 감싸며 도는 북쪽 하늘의 용! 별 투반은 고대 이집트 시대의 북극성이었어요.',
+    stars: [
+      { nameKo: '엘타닌', ra_hr: 17.94, dec_deg: 51.49, mag: 2.24 },
+      { ra_hr: 17.51, dec_deg: 52.3, mag: 2.79 },
+      { ra_hr: 17.89, dec_deg: 56.87, mag: 3.75 },
+      { ra_hr: 17.15, dec_deg: 65.71, mag: 3.17 },
+      { ra_hr: 16.4, dec_deg: 61.51, mag: 2.73 },
+      { nameKo: '투반', ra_hr: 14.07, dec_deg: 64.38, mag: 3.67 },
+      { ra_hr: 11.52, dec_deg: 69.33, mag: 3.85 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 0],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 6]
+    ]
+  },
+  {
+    id: 'virgo',
+    nameKo: '처녀자리 (스피카)',
+    seasonKo: '봄',
+    colorHex: '#bae6fd',
+    descKo: '황도 12궁 중 하나! 청백색 1등성 스피카는 사자자리 데네볼라·목동자리 아크투루스와 봄철 대삼각형을 이뤄요.',
+    stars: [
+      { nameKo: '스피카', ra_hr: 13.42, dec_deg: -11.16, mag: 0.97 },
+      { ra_hr: 12.69, dec_deg: -1.45, mag: 2.74 },
+      { ra_hr: 13.04, dec_deg: 10.96, mag: 2.83 },
+      { ra_hr: 12.93, dec_deg: 3.4, mag: 3.38 },
+      { ra_hr: 13.58, dec_deg: -0.6, mag: 3.38 },
+      { ra_hr: 14.27, dec_deg: -10.27, mag: 4.08 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 3],
+      [3, 2],
+      [3, 4],
+      [4, 0],
+      [0, 5]
+    ]
+  },
+  {
+    id: 'corona_borealis',
+    nameKo: '북쪽왕관자리',
+    seasonKo: '봄',
+    colorHex: '#fde047',
+    descKo: '목동자리 옆에서 반원 모양 보석 왕관처럼 빛나는 우아한 봄철 별자리예요.',
+    stars: [
+      { ra_hr: 15.46, dec_deg: 29.1, mag: 3.68 },
+      { nameKo: '알페카', ra_hr: 15.58, dec_deg: 26.71, mag: 2.22 },
+      { ra_hr: 15.71, dec_deg: 26.3, mag: 3.84 },
+      { ra_hr: 15.83, dec_deg: 26.07, mag: 4.59 },
+      { ra_hr: 15.96, dec_deg: 26.88, mag: 4.14 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4]
+    ]
+  },
+  {
+    id: 'libra',
+    nameKo: '천칭자리',
+    seasonKo: '봄',
+    colorHex: '#a7f3d0',
+    descKo: '처녀자리와 전갈자리 사이의 황도 12궁 별자리로, 옛날 추분점이 위치했던 저울 모양 별자리예요.',
+    stars: [
+      { nameKo: '주벤에샤말리', ra_hr: 15.28, dec_deg: -9.38, mag: 2.61 },
+      { nameKo: '주벤엘게누비', ra_hr: 14.85, dec_deg: -16.04, mag: 2.75 },
+      { ra_hr: 15.07, dec_deg: -25.28, mag: 3.29 },
+      { ra_hr: 15.59, dec_deg: -14.79, mag: 3.91 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [0, 3],
+      [3, 2]
+    ]
+  },
+  {
+    id: 'sagittarius',
+    nameKo: '궁수자리 (은하수 중심)',
+    seasonKo: '여름',
+    colorHex: '#f472b6',
+    descKo: '황도 12궁 별자리이자 우리 은하 중심 방향! 주전자(남두육성) 모양 위로 가장 진한 은하수가 솟아올라요.',
+    stars: [
+      { nameKo: '카우스 아우스트랄리스', ra_hr: 18.4, dec_deg: -34.38, mag: 1.85 },
+      { ra_hr: 18.35, dec_deg: -29.83, mag: 2.7 },
+      { ra_hr: 18.47, dec_deg: -25.42, mag: 2.81 },
+      { nameKo: '눈키', ra_hr: 18.92, dec_deg: -26.3, mag: 2.05 },
+      { ra_hr: 19.04, dec_deg: -29.88, mag: 2.6 },
+      { ra_hr: 18.76, dec_deg: -26.99, mag: 3.17 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 5],
+      [5, 3],
+      [3, 4],
+      [4, 0],
+      [1, 5]
+    ]
+  },
+  {
+    id: 'andromeda',
+    nameKo: '안드로메다자리 (M31 은하)',
+    seasonKo: '가을',
+    colorHex: '#e879f9',
+    descKo: '페가수스 사각형에서 뻗어 나간 가을 별자리! 중·고등 지구과학의 대표 외부 은하인 안드로메다 은하(M31)가 있어요.',
+    stars: [
+      { nameKo: '알페라츠', ra_hr: 0.14, dec_deg: 29.09, mag: 2.06 },
+      { ra_hr: 0.66, dec_deg: 30.86, mag: 3.27 },
+      { nameKo: '미라크', ra_hr: 1.16, dec_deg: 35.62, mag: 2.07 },
+      { nameKo: '알마크', ra_hr: 2.06, dec_deg: 42.33, mag: 2.1 },
+      { nameKo: 'M31 은하 방향', ra_hr: 0.71, dec_deg: 41.27, mag: 3.44 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [2, 4]
+    ]
+  },
+  {
+    id: 'aquarius',
+    nameKo: '물병자리',
+    seasonKo: '가을',
+    colorHex: '#67e8f9',
+    descKo: '가을철 남쪽 하늘을 흐르는 황도 12궁 별자리로, 물병에서 물이 쏟아지는 Y자(물항아리) 모양이 특징이에요.',
+    stars: [
+      { nameKo: '사달멜리크', ra_hr: 22.1, dec_deg: -0.32, mag: 2.95 },
+      { nameKo: '사달수드', ra_hr: 21.53, dec_deg: -5.57, mag: 2.9 },
+      { ra_hr: 22.36, dec_deg: -1.39, mag: 3.84 },
+      { ra_hr: 22.48, dec_deg: -0.02, mag: 3.65 },
+      { ra_hr: 22.91, dec_deg: -15.82, mag: 3.27 }
+    ],
+    edges: [
+      [1, 0],
+      [0, 2],
+      [2, 3],
+      [2, 4]
+    ]
+  },
+  {
+    id: 'pisces',
+    nameKo: '물고기자리 (춘분점)',
+    seasonKo: '가을',
+    colorHex: '#93c5fd',
+    descKo: '현재 태양의 춘분점(적경 0h)이 위치한 황도 12궁 별자리! 페가수스 사각형 아래에 V자 끈으로 이어진 두 물고기 모양이에요.',
+    stars: [
+      { nameKo: '알레샤', ra_hr: 2.03, dec_deg: 2.76, mag: 3.82 },
+      { ra_hr: 1.52, dec_deg: 15.35, mag: 3.62 },
+      { ra_hr: 0.82, dec_deg: 7.58, mag: 4.27 },
+      { ra_hr: 23.66, dec_deg: 5.63, mag: 4.13 },
+      { ra_hr: 23.29, dec_deg: 3.28, mag: 3.7 }
+    ],
+    edges: [
+      [1, 0],
+      [0, 2],
+      [2, 3],
+      [3, 4]
+    ]
+  },
+  {
+    id: 'aries',
+    nameKo: '양자리',
+    seasonKo: '가을',
+    colorHex: '#fed7aa',
+    descKo: '황도 12궁의 첫 번째 별자리로, 하말·셰라탄·메사르팀 세 별이 완만한 곡선을 그려요.',
+    stars: [
+      { nameKo: '하말', ra_hr: 2.12, dec_deg: 23.46, mag: 2.01 },
+      { nameKo: '셰라탄', ra_hr: 1.91, dec_deg: 20.81, mag: 2.64 },
+      { ra_hr: 1.89, dec_deg: 19.29, mag: 3.88 },
+      { ra_hr: 2.83, dec_deg: 27.26, mag: 3.63 }
+    ],
+    edges: [
+      [2, 1],
+      [1, 0],
+      [0, 3]
+    ]
+  },
+  {
+    id: 'taurus',
+    nameKo: '황소자리 (플레이아데스)',
+    seasonKo: '겨울',
+    colorHex: '#fca5a5',
+    descKo: '황도 12궁 별자리! 붉은 거성 알데바란이 속한 V자 히아데스 성단과 좀생이별(플레이아데스 산개성단 M45)이 유명해요.',
+    stars: [
+      { nameKo: '알데바란', ra_hr: 4.6, dec_deg: 16.51, mag: 0.87 },
+      { ra_hr: 4.48, dec_deg: 19.18, mag: 3.53 },
+      { ra_hr: 4.33, dec_deg: 15.63, mag: 3.65 },
+      { nameKo: '엘나스', ra_hr: 5.44, dec_deg: 28.61, mag: 1.65 },
+      { ra_hr: 5.63, dec_deg: 21.14, mag: 2.97 },
+      { nameKo: '플레이아데스(M45)', ra_hr: 3.79, dec_deg: 24.11, mag: 1.6 }
+    ],
+    edges: [
+      [3, 1],
+      [1, 2],
+      [2, 0],
+      [0, 4],
+      [2, 5]
+    ]
+  },
+  {
+    id: 'canis_minor',
+    nameKo: '작은개자리 (프로키온)',
+    seasonKo: '겨울',
+    colorHex: '#fef08a',
+    descKo: '1등성 프로키온은 오리온자리 베텔게우스, 큰개자리 시리우스와 함께 겨울철 대삼각형을 이루어요!',
+    stars: [
+      { nameKo: '프로키온', ra_hr: 7.66, dec_deg: 5.22, mag: 0.34 },
+      { nameKo: '고메이사', ra_hr: 7.45, dec_deg: 8.29, mag: 2.89 }
+    ],
+    edges: [[0, 1]]
+  },
+  {
+    id: 'auriga',
+    nameKo: '마차부자리 (카펠라)',
+    seasonKo: '겨울',
+    colorHex: '#fde68a',
+    descKo: '겨울철 천정 부근에 빛나는 5각형 별자리! 태양과 같은 분광형(G형)의 밝은 노란 별 카펠라가 겨울철 대육각형을 완성해요.',
+    stars: [
+      { nameKo: '카펠라', ra_hr: 5.28, dec_deg: 46.0, mag: 0.08 },
+      { nameKo: '멘칼리난', ra_hr: 5.99, dec_deg: 44.95, mag: 1.9 },
+      { ra_hr: 5.99, dec_deg: 37.21, mag: 2.62 },
+      { ra_hr: 5.44, dec_deg: 28.61, mag: 1.65 },
+      { ra_hr: 4.95, dec_deg: 33.17, mag: 2.69 }
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 0]
+    ]
   }
 ];
 

@@ -25,7 +25,7 @@ import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, ke
 import { DEFAULT_APP_SETTINGS, type AppSettings, type LightingPreset } from '../core/settingsStore.ts';
 import { soundManager } from '../core/soundManager.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
-import { drawUnifiedObservatoryCanvas } from '../render/AstronomySceneManager.ts';
+import { drawUnifiedObservatoryCanvas, type KoreaSkyVrStatus } from '../render/AstronomySceneManager.ts';
 import {
   getMoonsForPlanet,
   SOLAR_SYSTEM_BODIES,
@@ -113,6 +113,12 @@ export interface HudCallbacks {
   onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onResetSettings?: () => void;
   getAstroOrbitSimDays?: () => number;
+  getKoreaSkyVrStatus?: () => KoreaSkyVrStatus;
+  onToggleKoreaGyro?: () => void;
+  onToggleKoreaVr?: () => void;
+  onExitKoreaVr?: () => void;
+  onTriggerMeteor?: () => void;
+  onToggleKoreaConstellations?: () => void;
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
 }
@@ -783,6 +789,14 @@ export class HudController {
 
       const activePlanetMoons = stateC.selectedPlanetId ? getMoonsForPlanet(stateC.selectedPlanetId) : [];
       const simSpeeds = [0.5, 1, 3, 8];
+      const vrStatus = this.callbacks.getKoreaSkyVrStatus?.() ?? {
+        gyroEnabled: false,
+        gyroHasReading: false,
+        vrMode: 'off' as const,
+        constellationsVisible: true,
+        fovDeg: 58
+      };
+      const isStereoVr = vrStatus.vrMode === 'stereo';
 
       const bottomControlsHtml =
         vm === 'solar_system'
@@ -829,24 +843,39 @@ export class HudController {
           `
           : vm === 'korea_sky'
           ? `
-            <span style="color:#fde047">🇰🇷 대한민국</span>
-            <select id="hud-korea-month" style="min-height:38px;border-radius:12px;border:2px solid #38bdf8;background:#0e2444;color:#ffffff;font-family:var(--font-display);font-size:15px;padding:0 10px">
-              ${Array.from({ length: 12 }, (_, i) => i + 1)
-                .map(
-                  (mo) =>
-                    `<option value="${mo}" ${mo === stateC.koreaMonth ? 'selected' : ''}>${mo}월 (${
-                      mo >= 3 && mo <= 5 ? '봄' : mo >= 6 && mo <= 8 ? '여름' : mo >= 9 && mo <= 11 ? '가을' : '겨울'
-                    })</option>`
-                )
-                .join('')}
-            </select>
-            <span style="color:#7dd3fc;min-width:74px;text-align:center">${hDisplay}시 ${mDisplay === 0 ? '정각' : `${mDisplay}분`}</span>
-            <input type="range" class="astro-sky-slider" id="hud-korea-hour" min="18" max="30" step="0.5" value="${sliderHrVal}" aria-label="대한민국 밤하늘 시각" />
-            <button class="astro-pill-btn" id="hud-korea-step">+1시간 ▶</button>
-            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 180) < 25 ? 'active' : ''}" data-hud-az="180">남쪽</button>
-            <button class="astro-pill-btn ${stateC.koreaLookAzimuth_deg < 25 || stateC.koreaLookAzimuth_deg > 335 ? 'active' : ''}" data-hud-az="0">북쪽(북극성)</button>
-            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 90) < 25 ? 'active' : ''}" data-hud-az="90">동쪽</button>
-            <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 270) < 25 ? 'active' : ''}" data-hud-az="270">서쪽</button>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:100%">
+              <span style="color:#fde047">🇰🇷 대한민국</span>
+              <select id="hud-korea-month" style="min-height:38px;border-radius:12px;border:2px solid #38bdf8;background:#0e2444;color:#ffffff;font-family:var(--font-display);font-size:15px;padding:0 10px">
+                ${Array.from({ length: 12 }, (_, i) => i + 1)
+                  .map(
+                    (mo) =>
+                      `<option value="${mo}" ${mo === stateC.koreaMonth ? 'selected' : ''}>${mo}월 (${
+                        mo >= 3 && mo <= 5 ? '봄' : mo >= 6 && mo <= 8 ? '여름' : mo >= 9 && mo <= 11 ? '가을' : '겨울'
+                      })</option>`
+                  )
+                  .join('')}
+              </select>
+              <span style="color:#7dd3fc;min-width:74px;text-align:center">${hDisplay}시 ${mDisplay === 0 ? '정각' : `${mDisplay}분`}</span>
+              <input type="range" class="astro-sky-slider" id="hud-korea-hour" min="18" max="30" step="0.5" value="${sliderHrVal}" aria-label="대한민국 밤하늘 시각" />
+              <button class="astro-pill-btn" id="hud-korea-step">+1시간 ▶</button>
+              <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 180) < 25 ? 'active' : ''}" data-hud-az="180">남쪽</button>
+              <button class="astro-pill-btn ${stateC.koreaLookAzimuth_deg < 25 || stateC.koreaLookAzimuth_deg > 335 ? 'active' : ''}" data-hud-az="0">북쪽(북극성)</button>
+              <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 90) < 25 ? 'active' : ''}" data-hud-az="90">동쪽</button>
+              <button class="astro-pill-btn ${Math.abs(stateC.koreaLookAzimuth_deg - 270) < 25 ? 'active' : ''}" data-hud-az="270">서쪽</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:100%;padding-top:4px;border-top:1px solid rgba(125,211,252,0.22)">
+              <button class="astro-pill-btn ${vrStatus.gyroEnabled ? 'active' : ''}" id="hud-korea-gyro" style="border-color:#38bdf8" title="모바일·태블릿을 들고 북·남·하늘 위로 움직이면 돔 시점이 따라갑니다">
+                📱 ${vrStatus.gyroEnabled ? '자이로 센서 ON' : '모바일 센서 시점'}
+              </button>
+              <button class="astro-pill-btn ${vrStatus.vrMode !== 'off' ? 'active' : ''}" id="hud-korea-vr" style="border-color:#c084fc" title="WebXR 헤드셋 또는 입체 분할 VR 고글 모드">
+                🥽 ${vrStatus.vrMode !== 'off' ? 'VR 종료' : '실제 VR 모드'}
+              </button>
+              <button class="astro-pill-btn" id="hud-korea-meteor" style="border-color:#fde047;color:#fde68a">🌠 별똥별</button>
+              <button class="astro-pill-btn ${vrStatus.constellationsVisible ? 'active' : ''}" id="hud-korea-const-toggle" style="min-height:36px;font-size:13px">
+                ✨ 별자리 선 ${vrStatus.constellationsVisible ? 'ON' : 'OFF'}
+              </button>
+              <span style="font-size:13px;color:#93c5fd">🔍 휠 줌 · 화각 ${vrStatus.fovDeg}°</span>
+            </div>
           `
           : `
             <button class="astro-pill-btn" id="hud-em-step">+1시간 자전</button>
@@ -856,7 +885,14 @@ export class HudController {
             <button class="astro-pill-btn" id="hud-em-reset">🏠 원위치</button>
           `;
 
-      advSlot.innerHTML = `
+      advSlot.innerHTML = isStereoVr
+        ? `
+          <div class="vr-stereo-divider" aria-hidden="true"></div>
+          <div class="vr-stereo-reticle left" aria-hidden="true"></div>
+          <div class="vr-stereo-reticle right" aria-hidden="true"></div>
+          <button class="btn sm active vr-exit-fab" id="btn-vr-exit">✕ VR 모드 종료 (ESC)</button>
+        `
+        : `
         <div class="astro-top-hud">
           <button class="astro-pill-btn" id="btn-astro-left-drawer" style="border-color:#38bdf8">🎛️ 상세 조작</button>
           <div class="astro-mode-switcher" role="tablist" aria-label="천체 관측 모드">
@@ -870,6 +906,24 @@ export class HudController {
           ${bottomControlsHtml}
         </div>
       `;
+
+      advSlot.querySelector('#btn-vr-exit')?.addEventListener('click', () => {
+        this.callbacks.onExitKoreaVr?.();
+      });
+      advSlot.querySelector('#hud-korea-gyro')?.addEventListener('click', () => {
+        this.callbacks.onToggleKoreaGyro?.();
+      });
+      advSlot.querySelector('#hud-korea-vr')?.addEventListener('click', () => {
+        this.callbacks.onToggleKoreaVr?.();
+      });
+      advSlot.querySelector('#hud-korea-meteor')?.addEventListener('click', () => {
+        soundManager.play('zoom');
+        this.callbacks.onTriggerMeteor?.();
+      });
+      advSlot.querySelector('#hud-korea-const-toggle')?.addEventListener('click', () => {
+        soundManager.play('click');
+        this.callbacks.onToggleKoreaConstellations?.();
+      });
 
       advSlot.querySelector('#btn-astro-left-drawer')?.addEventListener('click', () => {
         this.astroLeftDrawerOpen = !this.astroLeftDrawerOpen;

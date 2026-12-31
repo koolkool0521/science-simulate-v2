@@ -10,10 +10,8 @@ import {
 import type { AppSettings } from '../core/settingsStore.ts';
 import {
   computeKoreaLstHours,
-  equatorialToKoreaAltAz,
   getMoonsForPlanet,
   getVisibleKoreaConstellations,
-  KOREA_CONSTELLATIONS,
   SOLAR_BODY_BY_ID,
   SOLAR_MOON_BY_ID,
   SOLAR_MOONS,
@@ -24,6 +22,7 @@ import {
   type SolarMoonInfo
 } from '../core/solarSystemData.ts';
 import type { GraphicsQuality } from '../core/types.ts';
+import { KoreaNightSkyDome } from './KoreaNightSkyDome.ts';
 
 export interface AstroSceneCallbacks {
   onDragOrbit: (orbitAngle_deg: number) => void;
@@ -32,6 +31,16 @@ export interface AstroSceneCallbacks {
   onCameraChange: (yaw_deg: number, pitch_deg: number) => void;
   onSelectPlanet?: (planetId: SolarBodyId | null) => void;
   onSelectMoon?: (moonId: SolarMoonId | null) => void;
+  onSkyVrStateChanged?: (status: KoreaSkyVrStatus) => void;
+}
+
+export interface KoreaSkyVrStatus {
+  gyroEnabled: boolean;
+  gyroHasReading: boolean;
+  vrMode: 'off' | 'stereo' | 'webxr';
+  constellationsVisible: boolean;
+  fovDeg: number;
+  messageKo?: string;
 }
 
 const ORBIT_RADIUS = 2.35;
@@ -200,11 +209,19 @@ export class AstronomySceneManager {
   private solarZoomLerpTarget = new THREE.Vector3();
   private isSolarCamTransitioning = false;
 
-  // Korea Night Sky 3D Observatory Dome (37.5°N)
-  private koreaDynamicGroup = new THREE.Group();
-  private lastKoreaKey = '';
-  private koreaTargetLookDir = new THREE.Vector3(0, 0.42, 1);
+  // Korea Night Sky 3D Observatory Dome (37.5°N) + Gyroscope Sensor + WebXR / Stereo VR
+  private koreaDome!: KoreaNightSkyDome;
+  private koreaTargetLookDir = new THREE.Vector3(0, 0.35, 1);
   private koreaCamTransition = false;
+  private koreaFovDeg = 58;
+  private koreaConstellationsVisible = true;
+  private gyroEnabled = false;
+  private gyroHasReading = false;
+  private gyroQuat = new THREE.Quaternion();
+  private vrMode: 'off' | 'stereo' | 'webxr' = 'off';
+  private stereoCam = new THREE.StereoCamera();
+  private xrSession: { end: () => Promise<void> } | null = null;
+  private orientationListener: ((e: DeviceOrientationEvent) => void) | null = null;
 
   // Classic Sun-Earth-Moon interactive orrery (earth_moon mode)
   private earthOrbitGroup!: THREE.Group;
@@ -248,6 +265,7 @@ export class AstronomySceneManager {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.xr.enabled = true;
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
@@ -544,186 +562,210 @@ export class AstronomySceneManager {
 
   // ==================== 2. 3D KOREA NIGHT SKY OBSERVATORY DOME (37.5°N) ====================
   private buildKoreaNightSkyMode(): void {
-    const DOME_R = 16;
-
-    // Night sky gradient hemisphere dome
-    const domeCv = document.createElement('canvas');
-    domeCv.width = 64;
-    domeCv.height = 256;
-    const dctx = domeCv.getContext('2d')!;
-    const dg = dctx.createLinearGradient(0, 0, 0, 256);
-    dg.addColorStop(0.0, '#040917');
-    dg.addColorStop(0.45, '#0b1833');
-    dg.addColorStop(0.75, '#13274d');
-    dg.addColorStop(1.0, '#1e3a5f');
-    dctx.fillStyle = dg;
-    dctx.fillRect(0, 0, 64, 256);
-    const domeTex = new THREE.CanvasTexture(domeCv);
-    domeTex.colorSpace = THREE.SRGBColorSpace;
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(DOME_R + 0.6, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshBasicMaterial({ map: domeTex, side: THREE.BackSide })
-    );
-    this.koreaSkyGroup.add(skyDome);
-
-    // Korean observatory ground disk + concentric compass circles
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(DOME_R + 0.8, 64),
-      new THREE.MeshBasicMaterial({ color: 0x0c1724 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.05;
-    this.koreaSkyGroup.add(ground);
-
-    // Subtle mountain horizon ring silhouette around Korea observatory
-    const ridgePts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 96; i++) {
-      const a = (i / 96) * Math.PI * 2;
-      const h = 0.45 + Math.sin(a * 5) * 0.25 + Math.cos(a * 11) * 0.16 + Math.sin(a * 19) * 0.08;
-      ridgePts.push(new THREE.Vector3(Math.sin(a) * (DOME_R - 0.5), h, -Math.cos(a) * (DOME_R - 0.5)));
-    }
-    const ridgeLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(ridgePts),
-      new THREE.LineBasicMaterial({ color: 0x2c4b6e, transparent: true, opacity: 0.75 })
-    );
-    this.koreaSkyGroup.add(ridgeLine);
-
-    // Altitude guide rings at 0° (Horizon), 30°, and 60°
-    for (const altDeg of [0, 30, 60]) {
-      const r = DOME_R * Math.cos(altDeg * DEG);
-      const y = DOME_R * Math.sin(altDeg * DEG);
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(r, altDeg === 0 ? 0.05 : 0.018, 8, 96),
-        new THREE.MeshBasicMaterial({
-          color: altDeg === 0 ? 0x38bdf8 : 0x3b82f6,
-          transparent: true,
-          opacity: altDeg === 0 ? 0.65 : 0.22
-        })
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = y;
-      this.koreaSkyGroup.add(ring);
-    }
-
-    // Glowing Cardinal Direction Pillars (North=0° at -Z, East=90° at +X, South=180° at +Z, West=270° at -X)
-    const cardinals: Array<{ az: number; label: string; color: string }> = [
-      { az: 0, label: '🧭 북 (N · 북극성)', color: '#fde047' },
-      { az: 90, label: '🌅 동 (E · 별 뜨는 곳)', color: '#67e8f9' },
-      { az: 180, label: '☀️ 남 (S · 계절 별자리)', color: '#fb923c' },
-      { az: 270, label: '🌇 서 (W · 별 지는 곳)', color: '#c4b5fd' }
-    ];
-    for (const c of cardinals) {
-      const rad = c.az * DEG;
-      const sp = makeRoundedLabelSprite(c.label, c.color, 'rgba(8, 20, 40, 0.92)', 28);
-      sp.position.set(Math.sin(rad) * (DOME_R - 1.6), 0.72, -Math.cos(rad) * (DOME_R - 1.6));
-      sp.scale.set(2.9, 0.66, 1);
-      this.koreaSkyGroup.add(sp);
-    }
-
-    this.koreaSkyGroup.add(this.koreaDynamicGroup);
+    this.koreaDome = new KoreaNightSkyDome();
+    this.koreaSkyGroup.add(this.koreaDome.root);
+    this.stereoCam.eyeSep = 0.064;
   }
 
   private rebuildKoreaNightSkyStars(month: number, kstHour: number): void {
-    const key = `${month}-${kstHour.toFixed(2)}`;
-    if (key === this.lastKoreaKey) return;
-    this.lastKoreaKey = key;
+    this.koreaDome.syncKoreaTime(month, kstHour);
+  }
 
-    // Dispose old dynamic star meshes & lines cleanly
-    while (this.koreaDynamicGroup.children.length > 0) {
-      const ch = this.koreaDynamicGroup.children[0];
-      this.koreaDynamicGroup.remove(ch);
-      ch.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
-        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat?.dispose();
-      });
+  triggerShootingStar(): void {
+    const az = this.latestState?.koreaLookAzimuth_deg ?? 180;
+    this.koreaDome.triggerMeteor(az);
+  }
+
+  toggleKoreaConstellations(): boolean {
+    this.koreaConstellationsVisible = !this.koreaConstellationsVisible;
+    this.koreaDome.setConstellationsVisible(this.koreaConstellationsVisible);
+    this.emitSkyVrStatus();
+    return this.koreaConstellationsVisible;
+  }
+
+  getKoreaSkyVrStatus(): KoreaSkyVrStatus {
+    return {
+      gyroEnabled: this.gyroEnabled,
+      gyroHasReading: this.gyroHasReading,
+      vrMode: this.vrMode,
+      constellationsVisible: this.koreaConstellationsVisible,
+      fovDeg: Math.round(this.koreaFovDeg)
+    };
+  }
+
+  private emitSkyVrStatus(messageKo?: string): void {
+    this.callbacks.onSkyVrStateChanged?.({
+      ...this.getKoreaSkyVrStatus(),
+      messageKo
+    });
+  }
+
+  /**
+   * Enables/disables mobile DeviceOrientation (Gyroscope + Compass) 360° VR look-around!
+   * Facing North -> shows North & Polaris (37.5°); South -> South sky; Tilting up -> Zenith Milky Way!
+   */
+  async toggleGyroSensor(): Promise<KoreaSkyVrStatus> {
+    if (this.gyroEnabled) {
+      this.disableGyroSensor();
+      this.emitSkyVrStatus('📱 자이로 센서 시점을 껐어요 (마우스·터치 드래그 조작)');
+      return this.getKoreaSkyVrStatus();
     }
 
-    const R = 14.8;
-    const altAzToVec3 = (altDeg: number, azDeg: number): THREE.Vector3 => {
-      const alt = altDeg * DEG;
-      const az = azDeg * DEG;
-      const horiz = R * Math.cos(alt);
-      return new THREE.Vector3(horiz * Math.sin(az), R * Math.sin(alt), -horiz * Math.cos(az));
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      this.emitSkyVrStatus('⚠️ 이 기기에서는 자이로 센서를 지원하지 않아 드래그로 360° 관찰할 수 있어요.');
+      return this.getKoreaSkyVrStatus();
+    }
+
+    try {
+      const devOri = window.DeviceOrientationEvent as unknown as {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      };
+      if (typeof devOri.requestPermission === 'function') {
+        const res = await devOri.requestPermission();
+        if (res !== 'granted') {
+          this.emitSkyVrStatus('⚠️ 센서 권한이 거부되었습니다. 브라우저 설정에서 동작 센서를 허용해 주세요.');
+          return this.getKoreaSkyVrStatus();
+        }
+      }
+    } catch {
+      // Non-iOS browsers do not require requestPermission
+    }
+
+    this.gyroEnabled = true;
+    this.gyroHasReading = false;
+    this.koreaCamTransition = false;
+    this.controls.enabled = false;
+
+    const zee = new THREE.Vector3(0, 0, 1);
+    const euler = new THREE.Euler();
+    const q0 = new THREE.Quaternion();
+    const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
+
+    this.orientationListener = (ev: DeviceOrientationEvent) => {
+      if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
+      this.gyroHasReading = true;
+      const webkitHeading = (ev as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
+      // Align alpha with true compass heading where 0° = North (-Z in Three.js)
+      const alphaDeg = typeof webkitHeading === 'number' ? (360 - webkitHeading) % 360 : (ev.alpha ?? 0);
+      const alpha = alphaDeg * DEG;
+      const beta = (ev.beta ?? 90) * DEG;
+      const gamma = (ev.gamma ?? 0) * DEG;
+      const screenOrientDeg =
+        typeof screen !== 'undefined' && screen.orientation
+          ? screen.orientation.angle
+          : ((window as unknown as { orientation?: number }).orientation ?? 0);
+      const orient = screenOrientDeg * DEG;
+
+      euler.set(beta, alpha, -gamma, 'YXZ');
+      this.gyroQuat.setFromEuler(euler);
+      this.gyroQuat.multiply(q1);
+      this.gyroQuat.multiply(q0.setFromAxisAngle(zee, -orient));
     };
 
-    for (const cDef of KOREA_CONSTELLATIONS) {
-      const starPositions: Array<{ vec: THREE.Vector3; alt: number; mag: number; nameKo?: string }> = [];
-      let visibleCount = 0;
+    window.addEventListener('deviceorientation', this.orientationListener, true);
+    this.emitSkyVrStatus('📱 자이로 센서 VR 시점 ON! 패드나 스마트폰을 북·남·하늘 위로 움직여 보세요!');
+    return this.getKoreaSkyVrStatus();
+  }
 
-      for (const st of cDef.stars) {
-        const { alt_deg, az_deg } = equatorialToKoreaAltAz(st.ra_hr, st.dec_deg, month, kstHour, 37.5);
-        const vec = altAzToVec3(alt_deg, az_deg);
-        starPositions.push({ vec, alt: alt_deg, mag: st.mag, nameKo: st.nameKo });
-        if (alt_deg > 2) visibleCount += 1;
-      }
+  private disableGyroSensor(): void {
+    this.gyroEnabled = false;
+    this.gyroHasReading = false;
+    if (this.orientationListener && typeof window !== 'undefined') {
+      window.removeEventListener('deviceorientation', this.orientationListener, true);
+      this.orientationListener = null;
+    }
+    this.controls.enabled = true;
+  }
 
-      if (visibleCount === 0) continue;
+  /**
+   * Enters Real VR Mode:
+   * - Uses WebXR `immersive-vr` automatically when a VR headset is available
+   * - Falls back seamlessly to Stereoscopic Dual-Eye Split-Screen VR (Cardboard / Mobile VR Goggles)
+   *   so EVERY mobile device, tablet, and desktop can experience true stereoscopic VR!
+   */
+  async toggleVrMode(): Promise<KoreaSkyVrStatus> {
+    if (this.vrMode !== 'off') {
+      await this.exitVrMode();
+      return this.getKoreaSkyVrStatus();
+    }
 
-      // Constellation connecting lines
-      const linePts: THREE.Vector3[] = [];
-      for (const [a, b] of cDef.edges) {
-        const sa = starPositions[a];
-        const sb = starPositions[b];
-        if (!sa || !sb) continue;
-        if (sa.alt > -2 && sb.alt > -2) {
-          linePts.push(sa.vec, sb.vec);
+    // Ensure camera is inside the Korea Night Sky dome if entering VR from another mode
+    if (this.currentViewMode === 'korea_sky') {
+      this.camera.position.set(0, 1.35, 0);
+    }
+
+    // 1. Try native WebXR immersive-vr first
+    const navXr = (navigator as unknown as {
+      xr?: {
+        isSessionSupported: (mode: string) => Promise<boolean>;
+        requestSession: (mode: string, opts?: Record<string, unknown>) => Promise<{
+          end: () => Promise<void>;
+          addEventListener: (ev: string, cb: () => void) => void;
+        }>;
+      };
+    }).xr;
+
+    if (navXr) {
+      try {
+        const supported = await navXr.isSessionSupported('immersive-vr');
+        if (supported) {
+          const session = await navXr.requestSession('immersive-vr', {
+            optionalFeatures: ['local-floor', 'bounded-floor']
+          });
+          this.xrSession = session;
+          this.vrMode = 'webxr';
+          session.addEventListener('end', () => {
+            this.xrSession = null;
+            this.vrMode = 'off';
+            this.emitSkyVrStatus('🥽 WebXR VR 모드를 종료했어요.');
+          });
+          await this.renderer.xr.setSession(session as unknown as XRSession);
+          this.emitSkyVrStatus('🥽 WebXR 헤드셋 VR 모드가 시작되었습니다!');
+          return this.getKoreaSkyVrStatus();
         }
-      }
-      if (linePts.length >= 2) {
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: cDef.colorHex,
-          transparent: true,
-          opacity: 0.78
-        });
-        this.koreaDynamicGroup.add(new THREE.LineSegments(lineGeo, lineMat));
-      }
-
-      // Star glowing spheres
-      let avgX = 0;
-      let avgY = 0;
-      let avgZ = 0;
-      let visPts = 0;
-      for (const sp of starPositions) {
-        if (sp.alt <= 1) continue;
-        const size = Math.max(0.11, Math.min(0.28, (3.6 - sp.mag) * 0.075));
-        const starMesh = new THREE.Mesh(
-          new THREE.SphereGeometry(size, 12, 10),
-          new THREE.MeshBasicMaterial({
-            color: sp.nameKo === '북극성' ? 0xffe066 : sp.nameKo === '안타레스' || sp.nameKo === '베텔게우스' ? 0xff8a65 : 0xffffff
-          })
-        );
-        starMesh.position.copy(sp.vec);
-        this.koreaDynamicGroup.add(starMesh);
-
-        // Special halo ring around Polaris (fixed at 37.5° North!)
-        if (sp.nameKo === '북극성') {
-          const halo = new THREE.Mesh(
-            new THREE.RingGeometry(0.32, 0.44, 24),
-            new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide })
-          );
-          halo.position.copy(sp.vec);
-          halo.lookAt(0, 0.5, 0);
-          this.koreaDynamicGroup.add(halo);
-        }
-
-        avgX += sp.vec.x;
-        avgY += sp.vec.y;
-        avgZ += sp.vec.z;
-        visPts += 1;
-      }
-
-      // Bold rounded Korean constellation label sprite
-      if (visPts > 0) {
-        const label = makeRoundedLabelSprite(cDef.nameKo, cDef.colorHex, 'rgba(7, 17, 36, 0.88)', 30);
-        label.position.set(avgX / visPts, avgY / visPts + 0.95, avgZ / visPts);
-        label.scale.set(2.55, 0.58, 1);
-        this.koreaDynamicGroup.add(label);
+      } catch {
+        // Gracefully fall back to Stereoscopic Split-Screen VR below
       }
     }
+
+    // 2. Universal Stereoscopic Dual-Eye Split-Screen VR Mode (works on phones, tablets & desktop!)
+    this.vrMode = 'stereo';
+    if (!this.gyroEnabled && typeof window !== 'undefined' && 'ontouchstart' in window) {
+      void this.toggleGyroSensor();
+    }
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // ignore if fullscreen blocked in embedded preview
+    }
+    this.emitSkyVrStatus('🥽 입체 분할 VR 모드 ON! 카드보드/VR 고글에 끼우거나 360° 둘러보세요 (ESC 종료)');
+    return this.getKoreaSkyVrStatus();
+  }
+
+  async exitVrMode(): Promise<void> {
+    if (this.xrSession) {
+      try {
+        await this.xrSession.end();
+      } catch {
+        // ignore
+      }
+      this.xrSession = null;
+    }
+    this.vrMode = 'off';
+    this.renderer.setScissorTest(false);
+    const w = Math.max(this.container.clientWidth, 320);
+    const h = Math.max(this.container.clientHeight, 240);
+    this.renderer.setViewport(0, 0, w, h);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore
+      }
+    }
+    this.emitSkyVrStatus('🥽 VR 모드를 종료했어요.');
   }
 
   // ==================== 3. CLASSIC SUN-EARTH-MOON ORRERY (EARTH_MOON MODE) ====================
@@ -886,19 +928,32 @@ export class AstronomySceneManager {
     this.koreaCamTransition = false;
 
     if (mode === 'solar_system') {
+      if (this.gyroEnabled) this.disableGyroSensor();
+      this.camera.fov = 45;
+      this.camera.updateProjectionMatrix();
+      this.controls.enableZoom = true;
       this.controls.minDistance = 0.35;
       this.controls.maxDistance = 24.0;
       this.camera.position.set(0, 6.2, 10.6);
       this.controls.target.set(0, 0, 0);
       this.controls.update();
     } else if (mode === 'korea_sky') {
-      this.controls.minDistance = 0.25;
-      this.controls.maxDistance = 2.8;
+      this.koreaFovDeg = 58;
+      this.camera.fov = this.koreaFovDeg;
+      this.camera.updateProjectionMatrix();
+      // Stand right above the calm mirror lake; OrbitControls rotates 360° smoothly while wheel adjusts telescope FOV zoom!
+      this.controls.enableZoom = false;
+      this.controls.minDistance = 0.1;
+      this.controls.maxDistance = 0.1;
       const azRad = (this.latestState?.koreaLookAzimuth_deg ?? 180) * DEG;
-      this.camera.position.set(-Math.sin(azRad) * 0.85, 0.55, Math.cos(azRad) * 0.85);
-      this.controls.target.set(Math.sin(azRad) * 6.0, 2.8, -Math.cos(azRad) * 6.0);
+      this.controls.target.set(0, 1.45, 0);
+      this.camera.position.set(-Math.sin(azRad) * 0.1, 1.43, Math.cos(azRad) * 0.1);
       this.controls.update();
     } else {
+      if (this.gyroEnabled) this.disableGyroSensor();
+      this.camera.fov = 45;
+      this.camera.updateProjectionMatrix();
+      this.controls.enableZoom = true;
       this.controls.minDistance = 1.6;
       this.controls.maxDistance = 11.5;
       this.camera.position.set(0.3, 3.2, 4.9);
@@ -974,8 +1029,9 @@ export class AstronomySceneManager {
 
   lookAtKoreaDirection(azimuthDeg: number): void {
     const azRad = azimuthDeg * DEG;
-    this.koreaTargetLookDir.set(Math.sin(azRad) * 6.0, 2.9, -Math.cos(azRad) * 6.0);
-    this.camera.position.set(-Math.sin(azRad) * 0.75, 0.52, Math.cos(azRad) * 0.75);
+    // OrbitControls orbits camera around target (0, 1.45, 0) at r=0.1; placing camera opposite desired look direction looks straight at azRad & slightly upward (so BOTH lake reflection AND sky constellations frame cleanly!)
+    this.controls.target.set(0, 1.45, 0);
+    this.koreaTargetLookDir.set(-Math.sin(azRad) * 0.1, 1.425, Math.cos(azRad) * 0.1);
     this.koreaCamTransition = true;
   }
 
@@ -1196,6 +1252,20 @@ export class AstronomySceneManager {
     };
     dom.addEventListener('pointerup', stopDrag);
     dom.addEventListener('pointercancel', stopDrag);
+
+    // Smooth optical telescope wheel zoom (FOV 22°..78°) inside the 360° Korea Night Sky dome!
+    dom.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.currentViewMode !== 'korea_sky') return;
+        e.preventDefault();
+        this.koreaFovDeg = THREE.MathUtils.clamp(this.koreaFovDeg + e.deltaY * 0.04, 22, 78);
+        this.camera.fov = this.koreaFovDeg;
+        this.camera.updateProjectionMatrix();
+        this.emitSkyVrStatus();
+      },
+      { passive: false }
+    );
   }
 
   private renderFrame(): void {
@@ -1205,6 +1275,7 @@ export class AstronomySceneManager {
       return;
     }
     const dt = Math.min(0.05, this.timer.getDelta());
+    const elapsed = this.timer.getElapsed();
 
     if (this.currentViewMode === 'solar_system') {
       const simFactor = this.orbitSimPlaying ? this.orbitSimSpeed : 0;
@@ -1270,16 +1341,46 @@ export class AstronomySceneManager {
           this.isSolarCamTransitioning = false;
         }
       }
-    } else if (this.currentViewMode === 'korea_sky' && this.koreaCamTransition) {
-      const k = Math.min(1, dt * 6.0);
-      this.controls.target.lerp(this.koreaTargetLookDir, k);
-      if (this.controls.target.distanceTo(this.koreaTargetLookDir) < 0.06) {
-        this.koreaCamTransition = false;
+    } else if (this.currentViewMode === 'korea_sky') {
+      this.koreaDome.update(dt, elapsed);
+      if (this.gyroEnabled && this.gyroHasReading) {
+        this.camera.position.set(0, 1.45, 0);
+        this.camera.quaternion.slerp(this.gyroQuat, Math.min(1, dt * 12));
+      } else if (this.koreaCamTransition) {
+        const k = Math.min(1, dt * 6.5);
+        this.camera.position.lerp(this.koreaTargetLookDir, k);
+        if (this.camera.position.distanceTo(this.koreaTargetLookDir) < 0.004) {
+          this.koreaCamTransition = false;
+        }
       }
     }
 
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    if (!this.gyroEnabled || !this.gyroHasReading) {
+      this.controls.update();
+    }
+
+    // Stereoscopic Dual-Eye Split-Screen VR rendering (Cardboard / Mobile VR Goggles)
+    if (this.vrMode === 'stereo' && !this.renderer.xr.isPresenting) {
+      const size = new THREE.Vector2();
+      this.renderer.getSize(size);
+      const halfW = Math.floor(size.x / 2);
+      const h = Math.floor(size.y);
+      this.camera.updateMatrixWorld();
+      this.stereoCam.update(this.camera);
+
+      this.renderer.setScissorTest(true);
+      this.renderer.setScissor(0, 0, halfW, h);
+      this.renderer.setViewport(0, 0, halfW, h);
+      this.renderer.render(this.scene, this.stereoCam.cameraL);
+
+      this.renderer.setScissor(halfW, 0, size.x - halfW, h);
+      this.renderer.setViewport(halfW, 0, size.x - halfW, h);
+      this.renderer.render(this.scene, this.stereoCam.cameraR);
+
+      this.renderer.setScissorTest(false);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private handleResize(): void {
@@ -1291,7 +1392,10 @@ export class AstronomySceneManager {
   }
 
   dispose(): void {
+    this.disableGyroSensor();
+    void this.exitVrMode();
     this.renderer.setAnimationLoop(null);
+    this.koreaDome?.dispose();
     this.timer.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();

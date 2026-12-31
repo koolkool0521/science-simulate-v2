@@ -533,6 +533,29 @@ const hud = new HudController(appRoot, {
     refreshAll(false);
   },
   getAstroOrbitSimDays: () => sceneC?.getOrbitSimElapsedDays() ?? 0,
+  getKoreaSkyVrStatus: () =>
+    sceneC?.getKoreaSkyVrStatus() ?? {
+      gyroEnabled: false,
+      gyroHasReading: false,
+      vrMode: 'off',
+      constellationsVisible: true,
+      fovDeg: 58
+    },
+  onToggleKoreaGyro: () => {
+    void sceneC?.toggleGyroSensor();
+  },
+  onToggleKoreaVr: () => {
+    void sceneC?.toggleVrMode();
+  },
+  onExitKoreaVr: () => {
+    void sceneC?.exitVrMode();
+  },
+  onTriggerMeteor: () => {
+    sceneC?.triggerShootingStar();
+  },
+  onToggleKoreaConstellations: () => {
+    sceneC?.toggleKoreaConstellations();
+  },
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -846,6 +869,12 @@ sceneC = new AstronomySceneManager(hud.getAstroCanvasHost(), {
     soundManager.play(moonId ? 'zoom' : 'click');
     engineC.execute({ action: 'select_moon', moonId });
     refreshAll(false);
+  },
+  onSkyVrStateChanged: (status) => {
+    if (status.messageKo) {
+      hud.showToast(status.messageKo);
+    }
+    refreshAll(false);
   }
 });
 
@@ -898,6 +927,11 @@ window.addEventListener('keydown', (e) => {
     if (hud.hasAnyModalOpen()) {
       hud.closeTopModal();
       refreshAll(false);
+      return;
+    }
+    if (activeRoomTab === 'C' && sceneC.getKoreaSkyVrStatus().vrMode !== 'off') {
+      void sceneC.exitVrMode();
+      soundManager.play('click');
       return;
     }
     if (activeRoomTab === 'C' && engineC.getState().selectedMoonId) {
