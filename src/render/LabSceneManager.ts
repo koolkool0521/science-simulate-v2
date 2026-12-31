@@ -51,8 +51,8 @@ export interface SceneInteractionCallbacks {
   onEngineThermalSync?: (id: string, nextTempC: number, evaporated_g: number) => void;
 }
 
-const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.72, 2.38);
-const DEFAULT_TARGET = new THREE.Vector3(0.05, 0.10, 0.04);
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0.05, 1.46, 2.02);
+const DEFAULT_TARGET = new THREE.Vector3(0.05, 0.14, 0.04);
 
 export class LabSceneManager {
   private container: HTMLElement;

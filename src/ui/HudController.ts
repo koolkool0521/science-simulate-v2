@@ -175,6 +175,9 @@ export class HudController {
   private pauseMenuOpen = false;
   private appSettings: AppSettings = { ...DEFAULT_APP_SETTINGS };
   private mobilePane: 'canvas' | 'left' | 'right' = 'canvas';
+  private benchFullscreen = false;
+  private benchLeftDrawerOpen = false;
+  private benchRightDrawerOpen = false;
   private toastTimer: number | null = null;
   private session: ActiveSessionContext = { role: 'guest' };
   private studentRecord: StudentSessionRecord | null = null;
@@ -228,10 +231,45 @@ export class HudController {
 
   setRoomTab(roomId: RoomId): void {
     this.currentRoomTab = roomId;
+    if (roomId !== 'A') {
+      this.benchFullscreen = false;
+      this.benchLeftDrawerOpen = false;
+      this.benchRightDrawerOpen = false;
+    } else if (!this.adventureSnap.exploreMode) {
+      this.benchFullscreen = true;
+    }
+    this.syncBenchFullscreenDom();
   }
 
   setAdventureSnapshot(snap: AdventureStateSnapshot): void {
+    const prevExplore = this.adventureSnap.exploreMode;
     this.adventureSnap = snap;
+    if (prevExplore !== snap.exploreMode) {
+      // Automatically expand the lab workbench to FULLSCREEN when entering the desk,
+      // and return to normal classroom view when walking back out into Explore Mode!
+      this.benchFullscreen = !snap.exploreMode;
+      this.benchLeftDrawerOpen = false;
+      this.benchRightDrawerOpen = false;
+      this.syncBenchFullscreenDom();
+    }
+  }
+
+  setBenchFullscreen(enabled: boolean): void {
+    this.benchFullscreen = enabled;
+    if (!enabled) {
+      this.benchLeftDrawerOpen = false;
+      this.benchRightDrawerOpen = false;
+    }
+    this.syncBenchFullscreenDom();
+  }
+
+  private syncBenchFullscreenDom(): void {
+    const shell = this.root.querySelector('.app-shell');
+    if (!shell) return;
+    const active = this.currentRoomTab === 'A' && this.benchFullscreen;
+    shell.setAttribute('data-bench-fullscreen', active ? 'true' : 'false');
+    shell.setAttribute('data-left-drawer', active && this.benchLeftDrawerOpen ? 'open' : 'closed');
+    shell.setAttribute('data-right-drawer', active && this.benchRightDrawerOpen ? 'open' : 'closed');
   }
 
   openWebStationModal(kind: WebStationKind | null): void {
@@ -247,10 +285,6 @@ export class HudController {
     return this.pauseMenuOpen;
   }
 
-  hasAnyModalOpen(): boolean {
-    return this.pauseMenuOpen || this.teacherModalOpen || this.openStationModal !== null || this.pendingTopicSwitchId !== null;
-  }
-
   closeTopModal(): boolean {
     if (this.pendingTopicSwitchId !== null) {
       this.pendingTopicSwitchId = null;
@@ -264,11 +298,28 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
+    if (this.benchLeftDrawerOpen || this.benchRightDrawerOpen) {
+      this.benchLeftDrawerOpen = false;
+      this.benchRightDrawerOpen = false;
+      this.syncBenchFullscreenDom();
+      return true;
+    }
     if (this.pauseMenuOpen) {
       this.pauseMenuOpen = false;
       return true;
     }
     return false;
+  }
+
+  hasAnyModalOpen(): boolean {
+    return (
+      this.pauseMenuOpen ||
+      this.teacherModalOpen ||
+      this.openStationModal !== null ||
+      this.pendingTopicSwitchId !== null ||
+      this.benchLeftDrawerOpen ||
+      this.benchRightDrawerOpen
+    );
   }
 
   setAppSettings(settings: AppSettings): void {
@@ -457,6 +508,7 @@ export class HudController {
     this.renderStationModal(stateA);
     this.renderFailureModal(stateA.activeFailure);
     this.renderPauseSettingsModal();
+    this.syncBenchFullscreenDom();
   }
 
   private renderTopBar(
@@ -708,7 +760,16 @@ export class HudController {
     const studentView = toStudentTaskView(state.activeTaskId);
     const recommended = new Set(studentView.recommendedTools);
 
+    const drawerHeaderHtml =
+      this.benchFullscreen && !this.adventureSnap.exploreMode
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:2px solid var(--border)">
+            <b style="font-family:var(--font-display);font-size:17px;color:#1463c9">🧰 도구 · 시약 서랍</b>
+            <button class="btn sm" id="btn-close-left-drawer" style="min-height:38px;padding:4px 12px">✕ 닫기</button>
+          </div>`
+        : '';
+
     el.innerHTML = `
+      ${drawerHeaderHtml}
       <div class="card">
         <h3>💬 말로 도구 꺼내기</h3>
         <div class="chat-row">
@@ -791,8 +852,16 @@ export class HudController {
       </details>
     `;
 
+    el.querySelector('#btn-close-left-drawer')?.addEventListener('click', () => {
+      this.benchLeftDrawerOpen = false;
+      this.syncBenchFullscreenDom();
+      this.renderTelemetryAndOverlay(state);
+    });
+
     // Reagent Locker button
     el.querySelector('#btn-open-reagent-locker')?.addEventListener('click', () => {
+      this.benchLeftDrawerOpen = false;
+      this.syncBenchFullscreenDom();
       this.openStationModal = 'reagent_cabinet';
       this.renderStationModal(state);
     });
@@ -852,6 +921,10 @@ export class HudController {
           this.armedTool = type;
           this.armedToolLabel = label;
           this.callbacks.onArmTapPlace(type, label);
+          if (this.benchFullscreen) {
+            this.benchLeftDrawerOpen = false;
+            this.syncBenchFullscreenDom();
+          }
         }
         this.renderLeftPanel(state);
         this.renderTelemetryAndOverlay(state);
@@ -899,8 +972,16 @@ export class HudController {
             ? `[E] ${near.promptKo}`
             : '';
 
+        const isFullBench = !exp && this.benchFullscreen;
+        const activeView = toStudentTaskView(state.activeTaskId);
+        const selObj = this.selectedId ? state.objects.find((o) => o.id === this.selectedId) : null;
+        const selManifestInst = this.callbacks.manifestActions
+          ?.getSpawnedInstances()
+          .find((m) => m.instanceId === this.callbacks.manifestActions?.getSelectedManifestId());
+        const selLabel = selManifestInst?.entry.name ?? selObj?.label ?? null;
+
         const hintHtml =
-          this.appSettings.showShortcutHints && !this.pauseMenuOpen
+          this.appSettings.showShortcutHints && !this.pauseMenuOpen && !isFullBench
             ? `<div class="shortcut-hint-strip">${
                 exp
                   ? '⌨️ WASD/방향키 이동 · Shift 달리기 · E 상호작용 · Tab 실험대 · ESC 설정'
@@ -908,11 +989,41 @@ export class HudController {
               }</div>`
             : '';
 
+        const missionPillHtml = isFullBench
+          ? `<div class="bench-mission-pill"><span class="task-chip">오늘의 탐구</span> ${activeView.question}</div>`
+          : '';
+
+        const drawerEdgeBtnsHtml = isFullBench
+          ? `
+            <button class="bench-drawer-toggle left-edge" id="btn-bench-left-drawer" title="도구·시약 서랍 열기/닫기">
+              ${this.benchLeftDrawerOpen ? '◀ 도구함 닫기' : '🧰 도구함'}
+            </button>
+            <button class="bench-drawer-toggle right-edge" id="btn-bench-right-drawer" title="도구 조작·관찰 기록 서랍 열기/닫기">
+              ${
+                this.benchRightDrawerOpen
+                  ? '조작 닫기 ▶'
+                  : selLabel
+                  ? `🎛️ ${selLabel} 조작`
+                  : '🎛️ 조작·기록'
+              }
+            </button>
+          `
+          : '';
+
         advSlot.innerHTML = `
           ${hintHtml}
+          ${missionPillHtml}
+          ${drawerEdgeBtnsHtml}
           <div class="adv-mode-pill">
-            <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 교실 탐험 (캐릭터 조종)</button>
+            <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 ${exp ? '교실 탐험 중' : '교실로 나가기'}</button>
             <button class="btn sm ${!exp ? 'primary' : ''}" id="btn-adv-bench">🔬 실험 책상 집중</button>
+            ${
+              !exp
+                ? `<button class="btn sm ${isFullBench ? 'active' : ''}" id="btn-toggle-bench-fs" title="실험 책상 전체화면 / 양쪽 패널 고정 전환">
+                    ${isFullBench ? '📐 패널 고정' : '⛶ 책상 전체화면'}
+                  </button>`
+                : ''
+            }
           </div>
           ${
             exp
@@ -938,6 +1049,25 @@ export class HudController {
 
         advSlot.querySelector('#btn-adv-explore')?.addEventListener('click', () => this.callbacks.onSetExploreMode(true));
         advSlot.querySelector('#btn-adv-bench')?.addEventListener('click', () => this.callbacks.onSetExploreMode(false));
+        advSlot.querySelector('#btn-toggle-bench-fs')?.addEventListener('click', () => {
+          this.setBenchFullscreen(!this.benchFullscreen);
+          soundManager.play('click');
+          this.renderTelemetryAndOverlay(state);
+        });
+        advSlot.querySelector('#btn-bench-left-drawer')?.addEventListener('click', () => {
+          this.benchLeftDrawerOpen = !this.benchLeftDrawerOpen;
+          if (this.benchLeftDrawerOpen) this.benchRightDrawerOpen = false;
+          this.syncBenchFullscreenDom();
+          soundManager.play('click');
+          this.renderTelemetryAndOverlay(state);
+        });
+        advSlot.querySelector('#btn-bench-right-drawer')?.addEventListener('click', () => {
+          this.benchRightDrawerOpen = !this.benchRightDrawerOpen;
+          if (this.benchRightDrawerOpen) this.benchLeftDrawerOpen = false;
+          this.syncBenchFullscreenDom();
+          soundManager.play('click');
+          this.renderTelemetryAndOverlay(state);
+        });
         advSlot.querySelector('#btn-adv-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
         advSlot.querySelector('#btn-adv-fab-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
 
@@ -1218,7 +1348,13 @@ export class HudController {
     el.querySelectorAll('[data-manifest-spawn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const assetId = btn.getAttribute('data-manifest-spawn');
-        if (assetId) ma.onSpawnManifest(assetId);
+        if (assetId) {
+          if (this.benchFullscreen) {
+            this.benchLeftDrawerOpen = false;
+            this.syncBenchFullscreenDom();
+          }
+          ma.onSpawnManifest(assetId);
+        }
       });
     });
 
@@ -1318,7 +1454,16 @@ export class HudController {
           </details>`
         : '';
 
+    const rightDrawerHeaderHtml =
+      this.benchFullscreen && !this.adventureSnap.exploreMode
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:2px solid var(--border)">
+            <b style="font-family:var(--font-display);font-size:17px;color:#d97200">🎛️ 도구 조작 · 관찰 기록</b>
+            <button class="btn sm" id="btn-close-right-drawer" style="min-height:38px;padding:4px 12px">✕ 닫기</button>
+          </div>`
+        : '';
+
     el.innerHTML = `
+      ${rightDrawerHeaderHtml}
       ${feedbackBanner}
       ${
         latestNotice
@@ -1383,6 +1528,12 @@ export class HudController {
         ).join('')}
       </details>
     `;
+
+    el.querySelector('#btn-close-right-drawer')?.addEventListener('click', () => {
+      this.benchRightDrawerOpen = false;
+      this.syncBenchFullscreenDom();
+      this.renderTelemetryAndOverlay(state);
+    });
 
     this.bindInspectorEvents(el, selected, state);
     if (selectedManifest) {

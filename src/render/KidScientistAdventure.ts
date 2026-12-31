@@ -97,6 +97,7 @@ export class KidScientistAdventure {
   private walkCycle = 0;
   private moveSpeedMultiplier = 1.0;
 
+  private stationsGroup = new THREE.Group();
   private stations: Array<WebStationInfo & { ring: THREE.Mesh; orb: THREE.Mesh; orbBaseY: number }> = [];
   private onStateChanged: (snap: AdventureStateSnapshot) => void;
   private onInteract: (station: WebStationInfo) => void;
@@ -121,6 +122,7 @@ export class KidScientistAdventure {
     this.walkRing.visible = false;
     this.root.add(this.walkRing);
 
+    this.root.add(this.stationsGroup);
     this.buildKidAvatar();
     this.loadExternalRiggedCharacter('/models/kid_scientist.glb');
     this.buildStations();
@@ -652,7 +654,7 @@ export class KidScientistAdventure {
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(d.pos.x, this.floorY + 0.016, d.pos.z);
-      this.root.add(ring);
+      this.stationsGroup.add(ring);
 
       const orb = new THREE.Mesh(
         new THREE.SphereGeometry(0.085, 14, 12),
@@ -665,11 +667,11 @@ export class KidScientistAdventure {
       );
       const orbBaseY = this.floorY + d.signY - 0.25;
       orb.position.set(d.pos.x, orbBaseY, d.pos.z);
-      this.root.add(orb);
+      this.stationsGroup.add(orb);
 
       const sign = makeSignSprite(d.titleKo, d.signBg);
       sign.position.set(d.pos.x, this.floorY + d.signY, d.pos.z);
-      this.root.add(sign);
+      this.stationsGroup.add(sign);
 
       this.stations.push({ ...d, ring, orb, orbBaseY });
     }
@@ -678,6 +680,7 @@ export class KidScientistAdventure {
   setExploreMode(explore: boolean): void {
     this.exploreMode = explore;
     this.avatarRoot.visible = explore;
+    this.stationsGroup.visible = explore;
     if (!explore) {
       this.clickTarget = null;
       this.walkRing.visible = false;
