@@ -1130,32 +1130,30 @@ function drawWrappedText(
   lineH: number,
   maxLines = 3
 ): number {
-  let curLine = '';
-  let lines = 0;
-  for (const ch of text) {
-    const test = curLine + ch;
-    if (ctx.measureText(test).width > maxW && curLine.length > 0) {
-      ctx.fillText(curLine, x, y + lines * lineH);
-      curLine = ch;
-      lines += 1;
-      if (lines >= maxLines - 1) {
-        // Fill last line cleanly with ellipsis if needed
-        let rest = curLine;
-        while (ctx.measureText(`${rest}…`).width > maxW && rest.length > 1) {
-          rest = rest.slice(0, -1);
+  const chars = [...text];
+  let idx = 0;
+  let lineNum = 0;
+  while (idx < chars.length && lineNum < maxLines) {
+    let line = '';
+    const isLast = lineNum === maxLines - 1;
+    while (idx < chars.length) {
+      const next = line + chars[idx];
+      if (ctx.measureText(next).width > maxW && line.length > 0) {
+        if (isLast) {
+          while (ctx.measureText(`${line}…`).width > maxW && line.length > 1) {
+            line = line.slice(0, -1);
+          }
+          line = `${line}…`;
         }
-        ctx.fillText(rest, x, y + lines * lineH);
-        return lines + 1;
+        break;
       }
-    } else {
-      curLine = test;
+      line = next;
+      idx += 1;
     }
+    ctx.fillText(line, x, y + lineNum * lineH);
+    lineNum += 1;
   }
-  if (curLine) {
-    ctx.fillText(curLine, x, y + lines * lineH);
-    lines += 1;
-  }
-  return lines;
+  return lineNum;
 }
 
 /**
