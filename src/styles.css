@@ -1845,21 +1845,21 @@ textarea {
 .circuit-corner-panel {
   position: absolute;
   left: 14px;
-  top: 64px;
-  width: min(334px, calc(100% - 28px));
-  max-height: calc(100% - 148px);
+  top: 56px;
+  width: min(326px, calc(100% - 28px));
+  max-height: calc(100% - 122px);
   overflow-y: auto;
   z-index: 16;
   background: rgba(11, 25, 48, 0.94);
   backdrop-filter: blur(10px);
   border: 2.5px solid #38bdf8;
-  border-radius: 18px;
-  padding: 12px 13px;
+  border-radius: 16px;
+  padding: 9px 11px;
   color: #f8fafc;
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .circuit-panel-head {
@@ -1867,39 +1867,39 @@ textarea {
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 17px;
   color: #fde047;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1.5px solid rgba(125, 211, 252, 0.28);
 }
 
 .circuit-section {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .circuit-sec-label {
   font-family: var(--font-display);
-  font-size: 13.5px;
+  font-size: 13px;
   color: #93c5fd;
 }
 
 .circuit-btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .circuit-chip {
-  min-height: 34px;
-  padding: 4px 10px;
-  border-radius: 11px;
-  border: 2px solid rgba(148, 163, 184, 0.4);
+  min-height: 30px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  border: 1.8px solid rgba(148, 163, 184, 0.4);
   background: rgba(23, 44, 78, 0.92);
   color: #e2e8f0;
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;

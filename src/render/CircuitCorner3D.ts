@@ -53,8 +53,8 @@ export class CircuitCorner3D {
   private flowPhase = 0;
   private disposables: Array<{ dispose: () => void }> = [];
 
-  // Dedicated world position on the right side of the expanded 4.2m lab bench!
-  public static readonly BOARD_WORLD_POS = new THREE.Vector3(1.42, TABLE_TOP_Y, 0.14);
+  // Dedicated Electrical Circuit Experiment Corner desk right beside the main bench (zero overlap with chemistry tools!)
+  public static readonly BOARD_WORLD_POS = new THREE.Vector3(2.68, TABLE_TOP_Y, 0.08);
 
   constructor(scene: THREE.Scene) {
     this.root.name = 'CircuitCorner3D';
@@ -81,6 +81,38 @@ export class CircuitCorner3D {
   }
 
   private buildStaticBoard(): void {
+    // Dedicated Electrical Circuit Corner lab table (epoxy top + warm oak legs to classroom floor y=-0.92)
+    const deskTop = new THREE.Mesh(
+      new THREE.BoxGeometry(1.16, 0.075, 0.88),
+      new THREE.MeshStandardMaterial({ color: 0x3b4856, roughness: 0.72, metalness: 0.08 })
+    );
+    deskTop.position.set(0, -0.038, 0);
+    deskTop.receiveShadow = true;
+    deskTop.castShadow = true;
+    this.root.add(deskTop);
+
+    const deskTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.20, 0.082, 0.92),
+      createToonMaterial(0xd4a373)
+    );
+    deskTrim.position.set(0, -0.044, 0);
+    deskTrim.receiveShadow = true;
+    this.root.add(deskTrim);
+
+    const legMat = createToonMaterial(0xc68b59);
+    for (const [lx, lz] of [
+      [-0.50, -0.36],
+      [0.50, -0.36],
+      [-0.50, 0.36],
+      [0.50, 0.36]
+    ] as const) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.86, 0.065), legMat);
+      leg.position.set(lx, -0.49, lz);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      this.root.add(leg);
+    }
+
     // Warm maple wooden circuit board base with dark blue anti-static work mat
     const woodBase = new THREE.Mesh(
       new THREE.BoxGeometry(0.92, 0.022, 0.62),

@@ -769,9 +769,9 @@ export class LabSceneManager {
       this.setExploreMode(false);
     }
     const bp = CircuitCorner3D.BOARD_WORLD_POS;
-    // Slight leftward target shift so the 3D circuit board sits prominently to the right of the floating control dock
-    this.controls.target.set(bp.x - 0.14, bp.y + 0.08, bp.z + 0.02);
-    this.camera.position.set(bp.x - 0.10, bp.y + 0.78, bp.z + 0.96);
+    // Slight leftward target shift so the dedicated 3D circuit desk sits cleanly right of the floating control dock
+    this.controls.target.set(bp.x - 0.16, bp.y + 0.07, bp.z + 0.02);
+    this.camera.position.set(bp.x - 0.12, bp.y + 0.74, bp.z + 0.96);
     this.controls.update();
   }
 
