@@ -402,6 +402,20 @@ export class ScienceLabEngine {
   }
 
   /**
+   * Mutates cart position & wind acceleration directly in authoritative state so real-time
+   * Wind Blower & Syringe Air-Blast smoothly roll the lab cart across the bench!
+   */
+  applyLiveWindCartPush(cartId: string, deltaPos_m: number, accel_m_s2: number): boolean {
+    const cart = this.state.objects.find((o) => o.id === cartId && o.type === 'cart');
+    if (!cart) return false;
+    const prevPos = cart.meta.position_m ?? 0;
+    const nextPos = Math.max(-0.55, Math.min(1.65, prevPos + deltaPos_m));
+    cart.meta.position_m = Number(nextPos.toFixed(4));
+    cart.meta.accel_m_s2 = Number(accel_m_s2.toFixed(2));
+    return Math.abs(nextPos - prevPos) > 1e-5;
+  }
+
+  /**
    * Records a real-time 3D physics / thermal / GLB interaction notice or safety hazard
    * directly into the authoritative engine state so the student banner and teacher dashboard stay in sync!
    */

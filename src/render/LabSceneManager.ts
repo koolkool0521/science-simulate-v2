@@ -780,6 +780,7 @@ export class LabSceneManager {
       inst.group.rotation.set(0, item.rotY ?? 0, 0);
       if (item.assetId === 'wind_blower') {
         inst.group.userData.windSpeedLevel = 2;
+        if (inst.proceduralCtrl) inst.proceduralCtrl.group.userData.windSpeedLevel = 2;
         blowerId = inst.instanceId;
       }
       this.spawnBurst(new THREE.Vector3(item.x, TABLE_TOP_Y + 0.08, item.z), 0x38bdf8, 12);
@@ -800,6 +801,7 @@ export class LabSceneManager {
         : [...this.manifestInstances.values()].find((m) => m.assetId === 'wind_blower');
     if (!blower) return;
     blower.group.userData.windSpeedLevel = level;
+    if (blower.proceduralCtrl) blower.proceduralCtrl.group.userData.windSpeedLevel = level;
     this.callbacks.onManifestStateChanged?.();
   }
 

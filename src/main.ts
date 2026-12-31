@@ -960,13 +960,10 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     engineA.applyLiveThermalDelta(id, nextTempC, evaporated_g);
   },
   onWindPushCart: (cartId, deltaPos_m, accel_m_s2) => {
-    const st = engineA.getState();
-    const cart = st.objects.find((o) => o.id === cartId);
-    if (!cart) return;
-    const prevPos = cart.meta.position_m ?? 0;
-    const nextPos = Math.max(-0.55, Math.min(1.65, prevPos + deltaPos_m));
-    cart.meta.position_m = nextPos;
-    cart.meta.accel_m_s2 = Number(accel_m_s2.toFixed(2));
+    const moved = engineA.applyLiveWindCartPush(cartId, deltaPos_m, accel_m_s2);
+    if (moved) {
+      sceneA.syncState(engineA.getState());
+    }
   }
 });
 

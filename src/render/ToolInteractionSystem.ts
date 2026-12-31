@@ -1141,7 +1141,11 @@ export class ToolInteractionSystem {
     const windSources: WindSource[] = [];
     for (const inst of allManifests.values()) {
       if (inst.assetId !== 'wind_blower') continue;
-      const lvl = (inst.group.userData.windSpeedLevel as number) ?? 0;
+      const lvl =
+        (inst.group.userData.windSpeedLevel as number | undefined) ??
+        (inst.proceduralCtrl?.group.userData.windSpeedLevel as number | undefined) ??
+        0;
+      if (inst.proceduralCtrl) inst.proceduralCtrl.group.userData.windSpeedLevel = lvl;
       if (lvl <= 0) continue;
       const speed_m_s = lvl === 1 ? 4.2 : lvl === 2 ? 8.2 : 12.6;
       const yaw = inst.group.rotation.y;
@@ -1152,8 +1156,8 @@ export class ToolInteractionSystem {
         dirX: Math.cos(yaw),
         dirZ: -Math.sin(yaw),
         speed_m_s,
-        coneHalfAngleRad: 0.46,
-        maxRange_m: 1.55
+        coneHalfAngleRad: 0.56,
+        maxRange_m: 1.75
       });
     }
 
@@ -1261,7 +1265,12 @@ export class ToolInteractionSystem {
 
       // 8b. Light Objects (paper_pieces, powder_pile) blown away UNLESS inside a vessel or shielded behind a heavy blocker!
       for (const inst of allManifests.values()) {
-        if (!inst.group.userData.isLightWindObject) continue;
+        const isLight =
+          Boolean(inst.group.userData.isLightWindObject) ||
+          Boolean(inst.proceduralCtrl?.group.userData.isLightWindObject) ||
+          inst.assetId === 'paper_pieces' ||
+          inst.assetId === 'powder_pile';
+        if (!isLight) continue;
         const insideVessel = vesselPositions.find(
           (vp) => Math.hypot(vp.x - inst.group.position.x, vp.z - inst.group.position.z) < 0.09
         );
@@ -1278,7 +1287,15 @@ export class ToolInteractionSystem {
             blockers
           );
           if (ev.status === 'blown') {
-            inst.group.userData.windFlutter = Math.min(1.4, ((inst.group.userData.windFlutter as number) ?? 0) + safeDt * 4.5);
+            const nextFl = Math.min(
+              1.4,
+              (((inst.proceduralCtrl?.group.userData.windFlutter as number | undefined) ??
+                (inst.group.userData.windFlutter as number | undefined) ??
+                0) +
+                safeDt * 4.5)
+            );
+            inst.group.userData.windFlutter = nextFl;
+            if (inst.proceduralCtrl) inst.proceduralCtrl.group.userData.windFlutter = nextFl;
             const nx = Math.max(-1.95, Math.min(1.95, inst.group.position.x + ev.pushDirX * ev.pushSpeed_m_s * safeDt));
             const nz = Math.max(-0.72, Math.min(0.72, inst.group.position.z + ev.pushDirZ * ev.pushSpeed_m_s * safeDt));
             inst.group.position.x = nx;
