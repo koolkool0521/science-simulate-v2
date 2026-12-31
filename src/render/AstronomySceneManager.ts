@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { type AstronomyMetrics, type AstronomyState, computeAstronomyMetrics } from '../core/astronomy.ts';
+import type { AppSettings } from '../core/settingsStore.ts';
 import type { GraphicsQuality } from '../core/types.ts';
 
 export interface AstroSceneCallbacks {
@@ -513,7 +514,23 @@ export class AstronomySceneManager {
     dom.addEventListener('pointercancel', stopDrag);
   }
 
+  private paused = false;
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  applySettings(settings: AppSettings): void {
+    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
+    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
+    this.starPoints.visible = settings.particlesEnabled;
+  }
+
   private renderFrame(): void {
+    if (this.paused) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }

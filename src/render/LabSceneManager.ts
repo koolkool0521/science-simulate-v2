@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import type { AppSettings, LightingPreset } from '../core/settingsStore.ts';
 import type { GraphicsQuality, LabObject, Pose, RoomState } from '../core/types.ts';
 import { ActionAnimator, type ActionAnimKind } from './ActionAnimator.ts';
 import { type ApparatusVisual, createApparatusVisual } from './ApparatusFactory.ts';
@@ -23,7 +24,7 @@ import {
   KidScientistAdventure,
   type WebStationInfo
 } from './KidScientistAdventure.ts';
-import type { ReactionParticleMode } from './LabParticleSystem.ts';
+import { BurstParticleManager, type ReactionParticleMode } from './LabParticleSystem.ts';
 import { LivingHumanAnatomy } from './LivingHumanAnatomy.ts';
 import { type ThermalObjectState, ToolInteractionSystem } from './ToolInteractionSystem.ts';
 import {
@@ -87,10 +88,23 @@ export class LabSceneManager {
   private tapPlaceArmed = false;
   private lowSpec = false;
   private graphicsQuality: GraphicsQuality = 'high';
+  private hemiLight!: THREE.HemisphereLight;
   private dirLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
   private warmSunLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+  private eveningPendantA!: THREE.PointLight;
+  private eveningPendantB!: THREE.PointLight;
+  private sunBeamGroup = new THREE.Group();
   private hqEnvTex: THREE.Texture | null = null;
   private dustMotes: THREE.Points | null = null;
+  private burstParticles!: BurstParticleManager;
+  private lightingPreset: LightingPreset = 'sunny';
+  private shadowsEnabled = true;
+  private particlesEnabled = true;
+  private paused = false;
+  private lastTapTime = 0;
+  private lastTapId: string | null = null;
   private latestState: RoomState | null = null;
   private callbacks: SceneInteractionCallbacks;
   private resizeObserver: ResizeObserver;
@@ -222,6 +236,7 @@ export class LabSceneManager {
 
     this.timer = new THREE.Timer();
     this.timer.connect(document);
+    this.burstParticles = new BurstParticleManager(this.scene);
     this.hands = new FirstPersonHands3D(this.scene);
     this.animator = new ActionAnimator(this.scene, this.hands);
 
@@ -244,36 +259,79 @@ export class LabSceneManager {
   }
 
   private buildBrightScienceRoom(): void {
-    // Soft daylight illumination
-    const hemi = new THREE.HemisphereLight(0xf6fcff, 0xa8bcc4, 0.95);
-    this.scene.add(hemi);
+    // Soft daylight illumination with upgraded soft shadow bias/radius + lighting preset hooks
+    this.hemiLight = new THREE.HemisphereLight(0xf6fcff, 0xa8bcc4, 0.95);
+    this.scene.add(this.hemiLight);
 
     this.dirLight = new THREE.DirectionalLight(0xfffcf2, 1.35);
     this.dirLight.position.set(3.2, 4.8, 2.9);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
     this.dirLight.shadow.camera.near = 0.5;
-    this.dirLight.shadow.camera.far = 15;
-    this.dirLight.shadow.camera.left = -3.4;
-    this.dirLight.shadow.camera.right = 3.4;
-    this.dirLight.shadow.camera.top = 2.6;
-    this.dirLight.shadow.camera.bottom = -2.6;
-    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.camera.far = 16;
+    this.dirLight.shadow.camera.left = -3.8;
+    this.dirLight.shadow.camera.right = 3.8;
+    this.dirLight.shadow.camera.top = 2.9;
+    this.dirLight.shadow.camera.bottom = -2.9;
+    this.dirLight.shadow.bias = -0.0003;
+    this.dirLight.shadow.normalBias = 0.02;
+    this.dirLight.shadow.radius = 2.6;
     this.scene.add(this.dirLight);
 
-    const fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
-    fillLight.position.set(-3.2, 2.5, -2.2);
-    this.scene.add(fillLight);
+    this.fillLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
+    this.fillLight.position.set(-3.2, 2.5, -2.2);
+    this.scene.add(this.fillLight);
 
-    // Warm classroom window sunlight accent (High-Quality Mode!)
+    // Warm classroom window sunlight accent
     this.warmSunLight = new THREE.DirectionalLight(0xffe6b8, 0.78);
     this.warmSunLight.position.set(-4.2, 3.1, 2.0);
     this.scene.add(this.warmSunLight);
 
     // Subtle cool sky rim light from rear-right for cinema specular depth on glass & characters
-    const rimLight = new THREE.DirectionalLight(0xd0e8ff, 0.55);
-    rimLight.position.set(2.4, 2.6, -3.1);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0xd0e8ff, 0.55);
+    this.rimLight.position.set(2.4, 2.6, -3.1);
+    this.scene.add(this.rimLight);
+
+    // Warm overhead pendant lights (activate smoothly in 'evening' lighting preset!)
+    this.eveningPendantA = new THREE.PointLight(0xffdfb0, 0, 7.5, 1.6);
+    this.eveningPendantA.position.set(-1.1, 2.25, 0.1);
+    this.scene.add(this.eveningPendantA);
+
+    this.eveningPendantB = new THREE.PointLight(0xffdfb0, 0, 7.5, 1.6);
+    this.eveningPendantB.position.set(1.25, 2.25, 0.1);
+    this.scene.add(this.eveningPendantB);
+
+    // Soft translucent sunlight shafts streaming from the left classroom window!
+    if (typeof document !== 'undefined') {
+      const beamCv = document.createElement('canvas');
+      beamCv.width = 64;
+      beamCv.height = 128;
+      const bctx = beamCv.getContext('2d')!;
+      const bg = bctx.createLinearGradient(0, 0, 0, 128);
+      bg.addColorStop(0, 'rgba(255, 248, 214, 0.18)');
+      bg.addColorStop(0.55, 'rgba(255, 245, 200, 0.08)');
+      bg.addColorStop(1, 'rgba(255, 245, 200, 0)');
+      bctx.fillStyle = bg;
+      bctx.fillRect(0, 0, 64, 128);
+      const beamTex = new THREE.CanvasTexture(beamCv);
+      beamTex.colorSpace = THREE.SRGBColorSpace;
+      const beamMat = new THREE.MeshBasicMaterial({
+        map: beamTex,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      for (let i = 0; i < 3; i++) {
+        const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 3.8), beamMat);
+        shaft.position.set(-2.95 + i * 0.45, 1.05, -0.75 + i * 0.62);
+        shaft.rotation.z = -0.62;
+        shaft.rotation.y = 0.18;
+        this.sunBeamGroup.add(shaft);
+      }
+      this.scene.add(this.sunBeamGroup);
+    }
 
     const texLoader = new THREE.TextureLoader();
 
@@ -623,6 +681,7 @@ export class LabSceneManager {
 
     this.scene.add(inst.group);
     this.manifestInstances.set(instanceId, inst);
+    this.spawnBurst(new THREE.Vector3(x, TABLE_TOP_Y + 0.08, z), 0x38bdf8, 18);
     if (inst.proceduralCtrl?.setLiquid) {
       this.manifestLiquidState.set(instanceId, { fraction: 0.45, colorHex: 0x4fc3f7 });
       inst.proceduralCtrl.setLiquid(0.45, 0x4fc3f7);
@@ -963,43 +1022,182 @@ export class LabSceneManager {
     this.renderer.domElement.style.cursor = armed ? 'crosshair' : 'default';
   }
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.adventure.clearAllInputs();
+    }
+  }
+
+  clearAllInputs(): void {
+    this.adventure.clearAllInputs();
+  }
+
+  applySettings(settings: AppSettings): void {
+    this.lightingPreset = settings.lightingPreset;
+    this.shadowsEnabled = settings.shadowsEnabled;
+    this.particlesEnabled = settings.particlesEnabled;
+    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
+    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
+    this.adventure.setMoveSpeedMultiplier(settings.moveSpeed);
+    this.burstParticles.setEnabled(settings.particlesEnabled);
+    this.applyLightingAndQuality();
+  }
+
+  spawnBurst(pos: THREE.Vector3, colorHex = 0xffe066, count = 20): void {
+    this.burstParticles.spawn(pos, { colorHex, count });
+  }
+
+  spawnCenterCelebrationBurst(colorHex = 0x4ade80): void {
+    this.burstParticles.spawn(new THREE.Vector3(0.05, TABLE_TOP_Y + 0.25, 0.08), {
+      colorHex,
+      count: 30,
+      speed: 0.85,
+      size: 0.048
+    });
+  }
+
+  nudgeSelectedBy(dx: number, dz: number): { id: string; pose: Pose } | null {
+    if (this.selectedManifestId) {
+      const inst = this.manifestInstances.get(this.selectedManifestId);
+      if (!inst) return null;
+      inst.group.position.x = Math.max(BENCH_BOUNDS.minX, Math.min(BENCH_BOUNDS.maxX, inst.group.position.x + dx));
+      inst.group.position.z = Math.max(BENCH_BOUNDS.minZ, Math.min(BENCH_BOUNDS.maxZ, inst.group.position.z + dz));
+      this.syncAllPhysicsBodies();
+      return null;
+    }
+    if (this.selectedId && this.latestState) {
+      const vis = this.visuals.get(this.selectedId);
+      if (!vis) return null;
+      const nx = Math.max(BENCH_BOUNDS.minX, Math.min(BENCH_BOUNDS.maxX, vis.group.position.x + dx));
+      const nz = Math.max(BENCH_BOUNDS.minZ, Math.min(BENCH_BOUNDS.maxZ, vis.group.position.z + dz));
+      vis.group.position.x = nx;
+      vis.group.position.z = nz;
+      return {
+        id: this.selectedId,
+        pose: {
+          position: { x: nx, y: 0.05, z: nz },
+          rotation: { x: vis.group.rotation.x, y: vis.group.rotation.y, z: vis.group.rotation.z }
+        }
+      };
+    }
+    return null;
+  }
+
+  rotateSelectedBy(rad: number): void {
+    if (this.selectedManifestId) {
+      const inst = this.manifestInstances.get(this.selectedManifestId);
+      if (inst) inst.group.rotation.y += rad;
+      return;
+    }
+    if (this.selectedId) {
+      const vis = this.visuals.get(this.selectedId);
+      if (vis) vis.group.rotation.y += rad;
+    }
+  }
+
+  zoomCameraBy(deltaFactor: number): void {
+    if (this.adventure.isExploreMode()) return;
+    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    const len = THREE.MathUtils.clamp(dir.length() * deltaFactor, this.controls.minDistance, this.controls.maxDistance);
+    dir.setLength(len);
+    this.camera.position.copy(this.controls.target).add(dir);
+    this.controls.update();
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     this.lowSpec = quality === 'low';
-    if (quality === 'high') {
-      this.scene.background = new THREE.Color(0xeaf5fb);
-      this.scene.fog = new THREE.Fog(0xeaf5fb, 10.5, 24);
-      this.scene.environment = this.hqEnvTex;
-      this.scene.environmentIntensity = 0.68;
-      this.renderer.toneMappingExposure = 0.96;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      this.renderer.shadowMap.enabled = true;
-      this.dirLight.castShadow = true;
-      this.dirLight.intensity = 1.25;
-      this.warmSunLight.visible = true;
-      if (this.dustMotes) this.dustMotes.visible = true;
-    } else if (quality === 'standard') {
-      this.scene.background = new THREE.Color(0xdbeaf0);
-      this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
-      this.scene.environment = this.hqEnvTex;
-      this.renderer.toneMappingExposure = 1.05;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-      this.renderer.shadowMap.enabled = true;
-      this.dirLight.castShadow = true;
-      this.dirLight.intensity = 1.3;
-      this.warmSunLight.visible = false;
-      if (this.dustMotes) this.dustMotes.visible = false;
-    } else {
-      this.scene.background = new THREE.Color(0xdbeaf0);
-      this.scene.fog = new THREE.Fog(0xdbeaf0, 7.5, 16);
-      this.scene.environment = null;
-      this.renderer.toneMappingExposure = 1.02;
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      this.dirLight.castShadow = false;
-      this.dirLight.intensity = 1.25;
-      this.warmSunLight.visible = false;
-      if (this.dustMotes) this.dustMotes.visible = false;
+    this.applyLightingAndQuality();
+  }
+
+  private applyLightingAndQuality(): void {
+    const quality = this.graphicsQuality;
+    const preset = this.lightingPreset;
+    const allowShadows = this.shadowsEnabled && quality !== 'low';
+
+    // Preset atmospheric palette
+    const presetCfg =
+      preset === 'warm'
+        ? {
+            bg: 0xf7ead6,
+            hemiSky: 0xfff3d8,
+            hemiGround: 0xb89d7d,
+            hemiInt: 0.92,
+            dirColor: 0xffe2b0,
+            dirInt: 1.4,
+            warmInt: 1.05,
+            pendantInt: 0,
+            exposure: quality === 'high' ? 0.98 : 1.04,
+            beamOpacity: 0.85
+          }
+        : preset === 'evening'
+        ? {
+            bg: 0x263449,
+            hemiSky: 0x8da6c8,
+            hemiGround: 0x454f5e,
+            hemiInt: 0.52,
+            dirColor: 0xc2d8ff,
+            dirInt: 0.55,
+            warmInt: 0.15,
+            pendantInt: 3.4,
+            exposure: quality === 'high' ? 1.02 : 1.08,
+            beamOpacity: 0.0
+          }
+        : preset === 'focus'
+        ? {
+            bg: 0xeaf0f4,
+            hemiSky: 0xffffff,
+            hemiGround: 0xbfc8d0,
+            hemiInt: 1.05,
+            dirColor: 0xffffff,
+            dirInt: 1.25,
+            warmInt: 0.25,
+            pendantInt: 0,
+            exposure: quality === 'high' ? 0.95 : 1.0,
+            beamOpacity: 0.22
+          }
+        : {
+            bg: quality === 'high' ? 0xeaf5fb : 0xdbeaf0,
+            hemiSky: 0xf6fcff,
+            hemiGround: 0xa8bcc4,
+            hemiInt: 0.95,
+            dirColor: 0xfffcf2,
+            dirInt: quality === 'high' ? 1.25 : 1.3,
+            warmInt: 0.78,
+            pendantInt: 0,
+            exposure: quality === 'high' ? 0.96 : 1.04,
+            beamOpacity: 0.65
+          };
+
+    this.scene.background = new THREE.Color(presetCfg.bg);
+    this.scene.fog = new THREE.Fog(presetCfg.bg, quality === 'high' ? 10.5 : 8.0, quality === 'high' ? 24 : 18);
+    this.hemiLight.color.setHex(presetCfg.hemiSky);
+    this.hemiLight.groundColor.setHex(presetCfg.hemiGround);
+    this.hemiLight.intensity = presetCfg.hemiInt;
+    this.dirLight.color.setHex(presetCfg.dirColor);
+    this.dirLight.intensity = presetCfg.dirInt;
+    this.warmSunLight.intensity = presetCfg.warmInt;
+    this.warmSunLight.visible = quality !== 'low' && presetCfg.warmInt > 0.05;
+    this.eveningPendantA.intensity = presetCfg.pendantInt;
+    this.eveningPendantB.intensity = presetCfg.pendantInt;
+
+    this.sunBeamGroup.visible = this.particlesEnabled && quality === 'high' && presetCfg.beamOpacity > 0.01;
+    this.sunBeamGroup.traverse((ch) => {
+      const m = (ch as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+      if (m && 'opacity' in m) m.opacity = presetCfg.beamOpacity;
+    });
+
+    this.scene.environment = quality === 'low' ? null : this.hqEnvTex;
+    this.scene.environmentIntensity = preset === 'evening' ? 0.36 : 0.68;
+    this.renderer.toneMappingExposure = presetCfg.exposure;
+    this.renderer.setPixelRatio(
+      quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
+    );
+    this.renderer.shadowMap.enabled = allowShadows;
+    this.dirLight.castShadow = allowShadows;
+    if (this.dustMotes) {
+      this.dustMotes.visible = this.particlesEnabled && quality === 'high' && preset !== 'evening';
     }
   }
 
@@ -1098,6 +1296,11 @@ export class LabSceneManager {
       colorHex: params.colorHex ?? 0x4fc3f7,
       labelKo: params.labelKo
     });
+
+    // Crisp 3D reaction burst particles at the interaction target!
+    const burstAt = (receiverPos ?? targetPos).clone();
+    burstAt.y += 0.14;
+    this.spawnBurst(burstAt, params.colorHex ?? 0xffe066, 20);
 
     // Smoothly zoom in on the receiving beaker/cup to show liquid rising slowly, then return to original view!
     if (
@@ -1304,10 +1507,17 @@ export class LabSceneManager {
         }
       }
 
-      // Check spawned Manifest apparatus first (supports crisp click-select + organ inspection + 6px hysteresis drag!)
+      // Check spawned Manifest apparatus first (supports crisp click-select + double-tap focus + organ inspection + 6px hysteresis drag!)
       const manifestHit = this.findHitManifestInfo();
       if (manifestHit) {
+        const now = performance.now();
+        const isDoubleTap = this.lastTapId === manifestHit.inst.instanceId && now - this.lastTapTime < 340;
+        this.lastTapId = manifestHit.inst.instanceId;
+        this.lastTapTime = now;
         this.selectManifestInstance(manifestHit.inst.instanceId);
+        if (isDoubleTap) {
+          this.focusSelectedManifest();
+        }
         if (manifestHit.hitMesh.name !== '__hitbox__') {
           this.assetManager.inspectClickedSubMesh(manifestHit.inst, manifestHit.hitMesh, manifestHit.point);
         }
@@ -1466,6 +1676,15 @@ export class LabSceneManager {
 
   private renderFrame(): void {
     this.timer.update();
+    if (this.paused) {
+      if (this.graphicsQuality === 'high' && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+      this.labelRenderer.render(this.scene, this.camera);
+      return;
+    }
     const dt = Math.min(0.06, this.timer.getDelta());
     const elapsed = this.timer.getElapsed();
 
@@ -1569,6 +1788,7 @@ export class LabSceneManager {
 
     this.benchPhysics.step(dt);
     this.toolInteractions.update(dt, elapsed, this.manifestInstances, this.manifestLiquidState, engTargets);
+    this.burstParticles.update(dt);
 
     for (const inst of this.manifestInstances.values()) {
       inst.proceduralCtrl?.update?.(dt, elapsed);
@@ -1603,6 +1823,7 @@ export class LabSceneManager {
     this.clearAllManifestInstances();
     this.toolInteractions.dispose();
     this.benchPhysics.dispose();
+    this.burstParticles.dispose();
     this.assetManager.dispose();
     this.resizeObserver.disconnect();
     this.timer.dispose();

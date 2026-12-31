@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import type { AppSettings, LightingPreset } from '../core/settingsStore.ts';
 import type { GraphicsQuality } from '../core/types.ts';
 import {
   evaluateElbowAnatomy,
@@ -183,6 +184,14 @@ export class LifeSceneManager {
   private lastSyncedElbowDeg = -1;
   private lastSyncedDiaphPct = -1;
   private onOrganClicked?: (organId: string) => void;
+  private hemiLight!: THREE.HemisphereLight;
+  private dirLight!: THREE.DirectionalLight;
+  private ambientPollenParticles: LabParticleSystem | null = null;
+  private paused = false;
+  private particlesEnabled = true;
+  private shadowsEnabled = true;
+  private lightingPreset: LightingPreset = 'sunny';
+  private graphicsQuality: GraphicsQuality = 'high';
 
   constructor(container: HTMLElement, onOrganClicked?: (organId: string) => void) {
     this.container = container;
@@ -219,11 +228,29 @@ export class LifeSceneManager {
     this.controls.minDistance = 0.85;
     this.controls.maxDistance = 5.5;
 
-    this.scene.add(new THREE.HemisphereLight(0xfafffc, 0x99b5ab, 0.95));
-    const dir = new THREE.DirectionalLight(0xfffef4, 1.25);
-    dir.position.set(2.5, 4.0, 2.5);
-    dir.castShadow = true;
-    this.scene.add(dir);
+    this.hemiLight = new THREE.HemisphereLight(0xfafffc, 0x99b5ab, 0.95);
+    this.scene.add(this.hemiLight);
+    this.dirLight = new THREE.DirectionalLight(0xfffef4, 1.25);
+    this.dirLight.position.set(2.5, 4.0, 2.5);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.normalBias = 0.02;
+    this.dirLight.shadow.radius = 2.5;
+    this.scene.add(this.dirLight);
+    const fill = new THREE.DirectionalLight(0xd8f5ec, 0.45);
+    fill.position.set(-2.6, 2.2, -2.0);
+    this.scene.add(fill);
+
+    this.ambientPollenParticles = new LabParticleSystem({
+      mode: 'sparkle',
+      count: 28,
+      colorHex: 0xffe896,
+      spreadRadius: 1.05,
+      riseHeight: 1.15,
+      speed: 0.16
+    });
+    this.ambientPollenParticles.points.position.set(0, 0.12, 0);
+    this.scene.add(this.ambientPollenParticles.points);
 
     // Bright biology lab tabletop
     const bench = new THREE.Mesh(
@@ -309,8 +336,16 @@ export class LifeSceneManager {
 
     this.renderer.setAnimationLoop(() => {
       this.timer.update();
+      if (this.paused) {
+        this.renderer.render(this.scene, this.camera);
+        this.labelRenderer.render(this.scene, this.camera);
+        return;
+      }
       const dt = Math.min(0.05, this.timer.getDelta());
       const elapsed = this.timer.getElapsed();
+      const showPollen = this.particlesEnabled && (this.plantGroup.visible || this.ecoGroup.visible);
+      this.ambientPollenParticles?.setActive(showPollen);
+      this.ambientPollenParticles?.update(dt, elapsed);
       if (this.anatomyGroup.visible && this.livingAnatomy) {
         this.livingAnatomy.update(dt, elapsed);
       }
@@ -1004,7 +1039,25 @@ export class LifeSceneManager {
 
   private hqEnvTex: THREE.Texture | null = null;
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  applySettings(settings: AppSettings): void {
+    this.lightingPreset = settings.lightingPreset;
+    this.shadowsEnabled = settings.shadowsEnabled;
+    this.particlesEnabled = settings.particlesEnabled;
+    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
+    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
+    if (!settings.particlesEnabled) {
+      this.botanyWaterParticles?.setActive(false);
+      this.botanyPhotoParticles?.setActive(false);
+    }
+    this.applyLightingAndQuality();
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
     if (quality === 'high' && !this.hqEnvTex) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const env = new RoomEnvironment();
@@ -1012,12 +1065,31 @@ export class LifeSceneManager {
       env.dispose();
       pmrem.dispose();
     }
+    this.applyLightingAndQuality();
+  }
+
+  private applyLightingAndQuality(): void {
+    const quality = this.graphicsQuality;
+    const allowShadows = this.shadowsEnabled && quality !== 'low';
+    const bgHex =
+      this.lightingPreset === 'warm'
+        ? 0xf7eee0
+        : this.lightingPreset === 'evening'
+        ? 0x1e303b
+        : this.lightingPreset === 'focus'
+        ? 0xf0f4f7
+        : 0xeaf5f2;
+    this.scene.background = new THREE.Color(bgHex);
+    this.hemiLight.intensity = this.lightingPreset === 'evening' ? 0.58 : 0.95;
+    this.dirLight.color.setHex(this.lightingPreset === 'warm' ? 0xffe5b8 : this.lightingPreset === 'evening' ? 0xc2d8ff : 0xfffef4);
+    this.dirLight.intensity = this.lightingPreset === 'evening' ? 0.95 : 1.25;
+    this.dirLight.castShadow = allowShadows;
     this.scene.environment = quality === 'low' ? null : this.hqEnvTex;
-    this.renderer.toneMappingExposure = quality === 'high' ? 1.15 : 1.02;
+    this.renderer.toneMappingExposure = quality === 'high' ? 1.12 : 1.02;
     this.renderer.setPixelRatio(
       quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
     );
-    this.renderer.shadowMap.enabled = quality !== 'low';
+    this.renderer.shadowMap.enabled = allowShadows;
   }
 
   setLowSpec(enabled: boolean): void {
@@ -1139,6 +1211,7 @@ export class LifeSceneManager {
     this.timer.dispose();
     this.botanyWaterParticles?.dispose();
     this.botanyPhotoParticles?.dispose();
+    this.ambientPollenParticles?.dispose();
     this.livingAnatomy?.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();

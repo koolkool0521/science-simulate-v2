@@ -12,6 +12,8 @@ import { type EarthCommand, EarthEngine, type EarthState, type WeatherHandoffToR
 import { ScienceLabEngine } from './core/engine.ts';
 import { FirebaseClassroomAdapter } from './core/firebaseSync.ts';
 import { type LifeCommand, LifeEngine, type LifeState } from './core/life.ts';
+import { type AppSettings, SettingsStore } from './core/settingsStore.ts';
+import { soundManager } from './core/soundManager.ts';
 import type { ApparatusType, Command, LabMode, LabObject, RoomId, RoomState } from './core/types.ts';
 import { AstronomySceneManager } from './render/AstronomySceneManager.ts';
 import { EarthSceneManager } from './render/EarthSceneManager.ts';
@@ -46,10 +48,12 @@ function saveJson(key: string, val: unknown): void {
 }
 
 const appRoot = document.getElementById('app')!;
+const settingsStore = new SettingsStore();
 const classroomStore = new ClassroomStore(true);
 const cloudAdapter = new FirebaseClassroomAdapter();
 let activeSession: ActiveSessionContext = classroomStore.loadActiveSession();
 let liveCloudStudentRec: StudentSessionRecord | null = null;
+let isPaused = false;
 
 const engineA = new ScienceLabEngine(loadJson<RoomState>(STORAGE_KEY_A));
 const engineC = new AstronomyEngine(loadJson<AstronomyState>(STORAGE_KEY_C));
@@ -333,6 +337,54 @@ const refreshAll = (syncToClass = true) => {
   portalModal.render(hud.getPortalModalRoot());
 };
 
+function playSfxForCommand(cmd: Command, ok: boolean): void {
+  if (!ok) {
+    soundManager.play('warning');
+    return;
+  }
+  if (cmd.action === 'spawn') soundManager.play('spawn');
+  else if (cmd.action === 'remove') soundManager.play('delete');
+  else if (cmd.action === 'dip_dropper' || cmd.action === 'apply_dropper') soundManager.play('dropper');
+  else if (cmd.action === 'transfer' || cmd.action === 'filter') soundManager.play('pour');
+  else if (cmd.action === 'stir' || cmd.action === 'add_species' || cmd.action === 'add_marble') soundManager.play('bubble');
+  else if (cmd.action === 'record_observation') {
+    soundManager.play('success');
+    sceneA?.spawnCenterCelebrationBurst(0x4ade80);
+  } else if (cmd.action === 'spill_container') soundManager.play('spill');
+  else if (cmd.action === 'set_param' && (cmd.param === 'switchClosed' || cmd.param === 'batteryInserted')) {
+    soundManager.play('switch');
+  } else if (cmd.action === 'set_param' || cmd.action === 'mount') {
+    soundManager.play('click');
+  }
+}
+
+function applyAppSettings(s: AppSettings): void {
+  soundManager.configure({
+    sfxEnabled: s.sfxEnabled,
+    sfxVolume: s.sfxVolume,
+    bgmEnabled: s.bgmEnabled,
+    bgmVolume: s.bgmVolume
+  });
+  hud?.setAppSettings(s);
+  sceneA?.applySettings(s);
+  sceneB?.applySettings(s);
+  sceneC?.applySettings(s);
+  sceneD?.applySettings(s);
+}
+
+function setSimulationPaused(nextPaused: boolean): void {
+  if (isPaused === nextPaused) return;
+  isPaused = nextPaused;
+  soundManager.play(nextPaused ? 'pause' : 'resume');
+  soundManager.setPaused(nextPaused);
+  sceneA?.setPaused(nextPaused);
+  sceneB?.setPaused(nextPaused);
+  sceneC?.setPaused(nextPaused);
+  sceneD?.setPaused(nextPaused);
+  hud.setPauseMenuOpen(nextPaused);
+  refreshAll(false);
+}
+
 const hud = new HudController(appRoot, {
   onCommand: (cmd: Command) => {
     const beforeState = engineA.getState();
@@ -342,6 +394,7 @@ const hud = new HudController(appRoot, {
       hud.setSelectedId(null);
       sceneA.setSelectedObject(null);
     }
+    playSfxForCommand(cmd, res.ok);
     refreshAll();
     if (res.ok) {
       triggerSceneAnimationForCommand(cmd, beforeState, res.state);
@@ -349,14 +402,17 @@ const hud = new HudController(appRoot, {
   },
   onAstroCommand: (cmd: AstroCommand) => {
     engineC.execute(cmd);
+    soundManager.play(cmd.action === 'record_observation' ? 'success' : 'click');
     refreshAll();
   },
   onEarthCommand: (cmd: EarthCommand) => {
     engineB.execute(cmd);
+    soundManager.play(cmd.action === 'record_observation' ? 'success' : cmd.action === 'set_volcano' ? 'ignite' : 'click');
     refreshAll();
   },
   onLifeCommand: (cmd: LifeCommand) => {
     engineD.execute(cmd);
+    soundManager.play(cmd.action === 'record_observation' ? 'success' : 'click');
     refreshAll();
   },
   onUndo: () => {
@@ -364,6 +420,7 @@ const hud = new HudController(appRoot, {
     else if (activeRoomTab === 'B') engineB.undo();
     else if (activeRoomTab === 'D') engineD.undo();
     else engineA.undo();
+    soundManager.play('click');
     refreshAll();
   },
   onSelectObject: (id) => {
@@ -396,6 +453,8 @@ const hud = new HudController(appRoot, {
   },
   onSwitchRoomTab: (roomId) => {
     activeRoomTab = roomId;
+    soundManager.setRoom(roomId);
+    soundManager.play('click');
     hud.setRoomTab(roomId);
     refreshAll(false);
   },
@@ -443,6 +502,8 @@ const hud = new HudController(appRoot, {
   },
   onOpenLivingAnatomy: () => {
     activeRoomTab = 'D';
+    soundManager.setRoom('D');
+    soundManager.play('zoom');
     hud.setRoomTab('D');
     engineD.execute({ action: 'set_view', viewMode: 'anatomy_health' });
     sceneD?.focusAnatomyView();
@@ -450,12 +511,27 @@ const hud = new HudController(appRoot, {
   },
   onToggleFirstPersonHands: (enabled) => {
     sceneA.setFirstPersonHandsEnabled(enabled);
+    soundManager.play('click');
   },
   onCleanBenchSpills: () => {
     sceneA?.cleanAllSpillsAndStandAll();
+    soundManager.play('success');
     refreshAll(false);
   },
   getBenchPhysicsSummary: () => sceneA?.getBenchPhysicsSummary() ?? { tippedCount: 0, puddleCount: 0, fireCount: 0 },
+  onTogglePause: () => {
+    setSimulationPaused(!isPaused);
+  },
+  onUpdateSettings: (patch) => {
+    const next = settingsStore.update(patch);
+    applyAppSettings(next);
+    refreshAll(false);
+  },
+  onResetSettings: () => {
+    const next = settingsStore.reset();
+    applyAppSettings(next);
+    refreshAll(false);
+  },
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -494,10 +570,12 @@ const hud = new HudController(appRoot, {
     },
     onSelectOrgan: (organId) => {
       sceneD?.selectAnatomyOrgan(organId);
+      soundManager.play('zoom');
       refreshAll(false);
     },
     onResetAnatomyZoom: () => {
       sceneD?.resetAnatomyZoom();
+      soundManager.play('click');
       refreshAll(false);
     },
     isOrganZoomed: () => sceneD?.isAnatomyOrganZoomed() ?? false,
@@ -521,28 +599,34 @@ const hud = new HudController(appRoot, {
     getSpawnedInstances: () => sceneA?.getSpawnedManifestInstances() ?? [],
     getSelectedManifestId: () => sceneA?.getSelectedManifestId() ?? null,
     onSpawnManifest: (assetId) => {
+      soundManager.play('spawn');
       void sceneA?.spawnManifestAsset(assetId);
     },
     onSelectManifest: (instanceId) => {
       sceneA?.selectManifestInstance(instanceId);
     },
     onDeleteManifest: (instanceId) => {
+      soundManager.play('delete');
       sceneA?.deleteManifestInstance(instanceId);
     },
     onClearManifest: () => {
+      soundManager.play('delete');
       sceneA?.clearAllManifestInstances();
     },
     onSetManifestLiquid: (fraction, colorHex) => {
+      soundManager.play('pour');
       sceneA?.setSelectedManifestLiquid(fraction, colorHex);
     },
     onSetManifestTemp: (tempC) => {
       sceneA?.setSelectedManifestTemperature(tempC);
     },
     onSetManifestReaction: (mode, colorHex) => {
+      soundManager.play(mode === 'bubbles' ? 'bubble' : 'click');
       sceneA?.setSelectedManifestReaction(mode, colorHex);
     },
     onTriggerManifestGlbAction: (actionId) => {
       const msg = sceneA?.triggerSelectedManifestGlbAction(actionId);
+      soundManager.play(actionId === 'ignite' || actionId === 'spark' ? 'ignite' : 'click');
       if (msg) {
         engineA.recordExternalEvent({ code: 'GLB_ACTION', messageKo: msg, severity: 'info' });
         refreshAll(false);
@@ -705,11 +789,13 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     refreshAll(false);
   },
   onContainerSpilled: (id) => {
+    soundManager.play('spill');
     engineA.execute({ action: 'spill_container', source: 'physics', id });
     refreshAll();
   },
   onBenchPhysicsChanged: (_tipped, _puddles, alertKo) => {
     if (alertKo) {
+      soundManager.play(alertKo.includes('위험') ? 'warning' : 'spill');
       engineA.recordExternalEvent({
         code: 'BENCH_PHYSICS',
         messageKo: alertKo,
@@ -719,6 +805,8 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
     refreshAll(false);
   },
   onFireHazard: (code, messageKo) => {
+    soundManager.play('ignite');
+    soundManager.play('warning');
     engineA.recordExternalEvent({
       code,
       messageKo,
@@ -761,35 +849,194 @@ sceneD = new LifeSceneManager(hud.getLifeCanvasHost(), () => {
   refreshAll(false);
 });
 
-// Default to High-Quality Studio Mode across all 4 labs!
+// Default to High-Quality Studio Mode across all 4 labs & apply saved user settings!
 sceneA.setGraphicsQuality('high');
 sceneC.setGraphicsQuality('high');
 sceneB.setGraphicsQuality('high');
 sceneD.setGraphicsQuality('high');
+applyAppSettings(settingsStore.get());
+soundManager.setRoom(activeRoomTab);
 hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
 
+// Clear stuck movement keys whenever window loses focus or tab hides
+window.addEventListener('blur', () => sceneA.clearAllInputs());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) sceneA.clearAllInputs();
+});
+
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-  if (activeRoomTab === 'A' && sceneA.isExploreMode()) {
-    const k = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'e', ' '].includes(k)) {
-      e.preventDefault();
-      sceneA.setAdventureKey(k, true);
+  const isTyping =
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement;
+
+  const k = e.key.toLowerCase();
+
+  // ESC always works cleanly: close open modal -> exit organ zoom -> cancel armed tool -> toggle Pause/Settings!
+  if (k === 'escape') {
+    e.preventDefault();
+    if (portalModal.isPortalOpen()) {
+      portalModal.close();
+      portalModal.render(hud.getPortalModalRoot());
+      return;
+    }
+    if (isPaused) {
+      setSimulationPaused(false);
+      return;
+    }
+    if (hud.hasAnyModalOpen()) {
+      hud.closeTopModal();
+      refreshAll(false);
+      return;
+    }
+    if (activeRoomTab === 'D' && sceneD.isAnatomyOrganZoomed()) {
+      sceneD.resetAnatomyZoom();
+      soundManager.play('click');
+      refreshAll(false);
+      return;
+    }
+    if (armedTapTool) {
+      armedTapTool = null;
+      hud.setArmedTool(null);
+      sceneA.setTapPlaceArmed(false);
+      refreshAll(false);
+      return;
+    }
+    setSimulationPaused(true);
+    return;
+  }
+
+  if (isTyping) return;
+
+  // Global Pause (P) & Audio Mute (M)
+  if (k === 'p' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    setSimulationPaused(!isPaused);
+    return;
+  }
+  if (k === 'm' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    const cur = settingsStore.get();
+    const anyOn = cur.sfxEnabled || cur.bgmEnabled;
+    const next = settingsStore.update({ sfxEnabled: !anyOn, bgmEnabled: !anyOn });
+    applyAppSettings(next);
+    hud.showToast(!anyOn ? '🔊 효과음·BGM 켜짐' : '🔇 소리 음소거됨');
+    refreshAll(false);
+    return;
+  }
+
+  if (isPaused) return;
+
+  // Quick room switching (1~5)
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (k === '1' || k === '2' || k === '3' || k === '4') {
+      const roomMap: Record<string, RoomId> = { '1': 'A', '2': 'C', '3': 'B', '4': 'D' };
+      const target = roomMap[k];
+      activeRoomTab = target;
+      soundManager.setRoom(target);
+      soundManager.play('click');
+      hud.setRoomTab(target);
+      refreshAll(false);
+      return;
+    }
+    if (k === '5') {
+      activeRoomTab = 'D';
+      soundManager.setRoom('D');
+      soundManager.play('zoom');
+      hud.setRoomTab('D');
+      engineD.execute({ action: 'set_view', viewMode: 'anatomy_health' });
+      sceneD.focusAnatomyView();
+      refreshAll(false);
       return;
     }
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+
+  // Tab toggles Explore <-> Workbench Focus mode in Room A
+  if (k === 'tab' && activeRoomTab === 'A') {
+    e.preventDefault();
+    const nextExplore = !sceneA.isExploreMode();
+    sceneA.setExploreMode(nextExplore);
+    hud.setAdventureSnapshot(sceneA.getAdventureSnapshot());
+    soundManager.play('click');
+    hud.showToast(nextExplore ? '🚶 교실 탐험 모드 (WASD 이동)' : '🔬 실험 책상 집중 모드');
+    refreshAll(false);
+    return;
+  }
+
+  // Kid Scientist Explore Mode movement + sprint + interact
+  if (activeRoomTab === 'A' && sceneA.isExploreMode()) {
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'e', ' ', 'enter'].includes(k)) {
+      e.preventDefault();
+      if (k === 'enter') {
+        sceneA.triggerAdventureInteract();
+      } else {
+        sceneA.setAdventureKey(k, true);
+      }
+      return;
+    }
+  }
+
+  // Workbench keyboard helpers: Arrow nudge, Q/E rotate, +/- zoom, F focus, H hands
+  if (activeRoomTab === 'A' && !sceneA.isExploreMode()) {
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      e.preventDefault();
+      const step = e.shiftKey ? 0.12 : 0.05;
+      const dx = k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0;
+      const dz = k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0;
+      const movedEngine = sceneA.nudgeSelectedBy(dx, dz);
+      if (movedEngine) {
+        engineA.execute({ action: 'move', source: 'keyboard', id: movedEngine.id, pose: movedEngine.pose });
+        refreshAll();
+      }
+      return;
+    }
+    if (k === 'q' || k === 'e') {
+      e.preventDefault();
+      sceneA.rotateSelectedBy(k === 'q' ? -Math.PI / 12 : Math.PI / 12);
+      soundManager.play('click');
+      return;
+    }
+    if (k === '+' || k === '=') {
+      e.preventDefault();
+      sceneA.zoomCameraBy(0.86);
+      return;
+    }
+    if (k === '-' || k === '_') {
+      e.preventDefault();
+      sceneA.zoomCameraBy(1.16);
+      return;
+    }
+    if (k === 'f') {
+      e.preventDefault();
+      if (sceneA.getSelectedManifestId()) sceneA.focusSelectedManifest();
+      else sceneA.focusSelected();
+      soundManager.play('zoom');
+      return;
+    }
+    if (k === 'h') {
+      e.preventDefault();
+      const nextH = !sceneA.isFirstPersonHandsEnabled();
+      sceneA.setFirstPersonHandsEnabled(nextH);
+      soundManager.play('click');
+      hud.showToast(nextH ? '🖐️ 1인칭 손 표시 ON' : '🖐️ 1인칭 손 표시 OFF');
+      return;
+    }
+  }
+
+  if ((e.ctrlKey || e.metaKey) && k === 'z') {
     e.preventDefault();
     if (activeRoomTab === 'C') engineC.undo();
     else if (activeRoomTab === 'B') engineB.undo();
     else if (activeRoomTab === 'D') engineD.undo();
     else engineA.undo();
+    soundManager.play('click');
     refreshAll();
-  } else if (e.key === 'Delete' && activeRoomTab === 'A') {
+  } else if ((k === 'delete' || k === 'backspace') && activeRoomTab === 'A') {
     const selManifest = sceneA.getSelectedManifestId();
     if (selManifest) {
       e.preventDefault();
       sceneA.deleteManifestInstance(selManifest);
+      soundManager.play('delete');
     } else if (selectedObjectId) {
       e.preventDefault();
       const targetId = selectedObjectId;
@@ -797,13 +1044,15 @@ window.addEventListener('keydown', (e) => {
       hud.setSelectedId(null);
       sceneA.setSelectedObject(null);
       engineA.execute({ action: 'remove', source: 'keyboard', id: targetId });
+      soundManager.play('delete');
       refreshAll();
     }
-  } else if (e.key.toLowerCase() === 'r') {
+  } else if (k === 'r') {
     if (activeRoomTab === 'C') sceneC.resetCamera();
     else if (activeRoomTab === 'B') sceneB.resetCamera();
     else if (activeRoomTab === 'D') sceneD.resetCamera();
     else sceneA.resetCamera();
+    soundManager.play('zoom');
   }
 });
 

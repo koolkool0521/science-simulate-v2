@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { soundManager } from '../core/soundManager.ts';
 import type { ApparatusType } from '../core/types.ts';
 
 export type WebStationKind =
@@ -94,6 +95,7 @@ export class KidScientistAdventure {
   private keys = new Set<string>();
   private dpadDir = new THREE.Vector2(0, 0);
   private walkCycle = 0;
+  private moveSpeedMultiplier = 1.0;
 
   private stations: Array<WebStationInfo & { ring: THREE.Mesh; orb: THREE.Mesh; orbBaseY: number }> = [];
   private onStateChanged: (snap: AdventureStateSnapshot) => void;
@@ -748,6 +750,17 @@ export class KidScientistAdventure {
     }
   }
 
+  setMoveSpeedMultiplier(mult: number): void {
+    this.moveSpeedMultiplier = Math.max(0.5, Math.min(2.0, mult));
+  }
+
+  clearAllInputs(): void {
+    this.keys.clear();
+    this.dpadDir.set(0, 0);
+    this.clickTarget = null;
+    this.walkRing.visible = false;
+  }
+
   triggerInteract(): void {
     if (!this.exploreMode || !this.nearbyStation) return;
     if (this.hasClip('thumbsup')) this.playEmote('thumbsup', 0.9);
@@ -826,7 +839,9 @@ export class KidScientistAdventure {
         this.emoteTimer = 0;
         this.fadeToState('walk', 0.18);
       }
-      const speed = 2.85;
+      const sprinting = this.keys.has('shift');
+      const speed = 2.85 * this.moveSpeedMultiplier * (sprinting ? 1.42 : 1.0);
+      soundManager.play('step');
       let nx = Math.max(-4.05, Math.min(4.05, this.avatarRoot.position.x + move.x * speed * dt));
       let nz = Math.max(-2.75, Math.min(2.85, this.avatarRoot.position.z + move.z * speed * dt));
 

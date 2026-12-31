@@ -20,6 +20,8 @@ import {
   verifyAllEquationsBalanced
 } from '../src/core/chemistry.ts';
 import { ClassroomStore } from '../src/core/classroom.ts';
+import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.ts';
+import { SoundManager } from '../src/core/soundManager.ts';
 import { parseToolChat } from '../src/core/commandParser.ts';
 import {
   ATMO_DROPLET_ZONES,
@@ -845,6 +847,50 @@ test('E6: Material thermodynamics (gradual heating, evaporation, melting, igniti
   for (const pf of plantFiles) {
     assert.equal(fs.existsSync(`public/models/plants/${pf}`), true, `Missing cartoon plant GLB: ${pf}`);
   }
+});
+
+// 21. Settings Store (Lighting/Shadows/Particles/Audio/Input) & Headless-Safe SoundManager
+test('E7: SettingsStore clamping/subscription/reset & SoundManager headless-safe SFX/BGM controls', () => {
+  const store = new SettingsStore();
+  assert.deepEqual(store.get(), DEFAULT_APP_SETTINGS);
+
+  let notified = 0;
+  const unsub = store.subscribe(() => {
+    notified += 1;
+  });
+
+  const updated = store.update({
+    lightingPreset: 'evening',
+    shadowsEnabled: false,
+    particlesEnabled: false,
+    sfxVolume: 1.5, // clamps to 1
+    bgmVolume: -0.2, // clamps to 0
+    cameraSensitivity: 5.0, // clamps to 2.0
+    moveSpeed: 0.1 // clamps to 0.6
+  });
+  assert.equal(updated.lightingPreset, 'evening');
+  assert.equal(updated.shadowsEnabled, false);
+  assert.equal(updated.particlesEnabled, false);
+  assert.equal(updated.sfxVolume, 1);
+  assert.equal(updated.bgmVolume, 0);
+  assert.equal(updated.cameraSensitivity, 2.0);
+  assert.equal(updated.moveSpeed, 0.6);
+  assert.equal(notified, 1);
+
+  const reset = store.reset();
+  assert.deepEqual(reset, DEFAULT_APP_SETTINGS);
+  unsub();
+
+  // Headless-safe Web Audio SoundManager never throws in Node
+  const sfx = new SoundManager();
+  sfx.configure({ sfxEnabled: true, sfxVolume: 0.8, bgmEnabled: true, bgmVolume: 0.3 });
+  sfx.setRoom('D');
+  sfx.setPaused(true);
+  sfx.setPaused(false);
+  sfx.play('click');
+  sfx.play('pour');
+  sfx.play('success');
+  sfx.dispose();
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

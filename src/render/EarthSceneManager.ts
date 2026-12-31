@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { AppSettings, LightingPreset } from '../core/settingsStore.ts';
 import type { GraphicsQuality } from '../core/types.ts';
+import { LabParticleSystem } from './LabParticleSystem.ts';
 import {
   computeClassroomMetrics,
   computeErosionMetrics,
@@ -45,6 +47,16 @@ export class EarthSceneManager {
   private lavaMesh!: THREE.Mesh;
   private ashGroup = new THREE.Group();
   private gasGroup = new THREE.Group();
+  private volcanoSmokeParticles: LabParticleSystem | null = null;
+  private volcanoEmberParticles: LabParticleSystem | null = null;
+  private coastWindParticles: LabParticleSystem | null = null;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+  private paused = false;
+  private particlesEnabled = true;
+  private shadowsEnabled = true;
+  private lightingPreset: LightingPreset = 'sunny';
+  private graphicsQuality: GraphicsQuality = 'high';
 
   // Rock meshes
   private rockMeshes: THREE.Mesh[] = [];
@@ -94,17 +106,35 @@ export class EarthSceneManager {
     this.timer = new THREE.Timer();
     this.timer.connect(document);
 
-    this.scene.add(new THREE.HemisphereLight(0xf6fcff, 0x9aaeb5, 0.95));
-    const sun = new THREE.DirectionalLight(0xfffdf2, 1.3);
-    sun.position.set(3.2, 4.5, 2.6);
-    sun.castShadow = true;
-    this.scene.add(sun);
+    this.hemiLight = new THREE.HemisphereLight(0xf6fcff, 0x9aaeb5, 0.95);
+    this.scene.add(this.hemiLight);
+    this.sunLight = new THREE.DirectionalLight(0xfffdf2, 1.3);
+    this.sunLight.position.set(3.2, 4.5, 2.6);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.radius = 2.5;
+    this.scene.add(this.sunLight);
+    const rim = new THREE.DirectionalLight(0xcbe8ff, 0.45);
+    rim.position.set(-3.0, 2.2, -2.5);
+    this.scene.add(rim);
 
     this.buildTerrainAndStrata();
     this.buildVolcano();
     this.buildRockLab();
     this.buildCoastAndAtmo();
     this.buildClassroom();
+
+    this.coastWindParticles = new LabParticleSystem({
+      mode: 'wind',
+      count: 44,
+      colorHex: 0x7dd3fc,
+      spreadRadius: 0.95,
+      riseHeight: 0.35,
+      speed: 0.65
+    });
+    this.coastWindParticles.points.position.set(0, 0.55, 0);
+    this.coastGroup.add(this.coastWindParticles.points);
 
     this.scene.add(
       this.terrainGroup,
@@ -235,6 +265,29 @@ export class EarthSceneManager {
       this.gasGroup.add(g);
     }
     this.volcanoGroup.add(this.gasGroup);
+    // Live volcanic smoke & glowing magma ember particle plumes!
+    this.volcanoSmokeParticles = new LabParticleSystem({
+      mode: 'smoke',
+      count: 40,
+      colorHex: 0x64748b,
+      spreadRadius: 0.24,
+      riseHeight: 1.15,
+      speed: 0.36
+    });
+    this.volcanoSmokeParticles.points.position.set(0, 1.15, 0);
+    this.volcanoGroup.add(this.volcanoSmokeParticles.points);
+
+    this.volcanoEmberParticles = new LabParticleSystem({
+      mode: 'fire',
+      count: 34,
+      colorHex: 0xff7043,
+      spreadRadius: 0.16,
+      riseHeight: 0.85,
+      speed: 0.85
+    });
+    this.volcanoEmberParticles.points.position.set(0, 1.12, 0);
+    this.volcanoGroup.add(this.volcanoEmberParticles.points);
+
     // Surround volcano foothill with CC0 cartoon trees & bushes for lively diorama scale
     this.placeCartoonEarthProp('/models/earth/tree_pine.glb', this.volcanoGroup, new THREE.Vector3(-1.12, 0.0, 0.72), 0.44);
     this.placeCartoonEarthProp('/models/earth/tree_oak.glb', this.volcanoGroup, new THREE.Vector3(1.18, 0.0, 0.65), 0.42);
@@ -412,7 +465,21 @@ export class EarthSceneManager {
 
   private hqEnvTex: THREE.Texture | null = null;
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  applySettings(settings: AppSettings): void {
+    this.lightingPreset = settings.lightingPreset;
+    this.shadowsEnabled = settings.shadowsEnabled;
+    this.particlesEnabled = settings.particlesEnabled;
+    this.controls.rotateSpeed = 0.85 * settings.cameraSensitivity;
+    this.controls.zoomSpeed = 0.95 * settings.cameraSensitivity;
+    this.applyLightingAndQuality();
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
     this.lowSpec = quality === 'low';
     if (quality === 'high' && !this.hqEnvTex) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -421,12 +488,31 @@ export class EarthSceneManager {
       env.dispose();
       pmrem.dispose();
     }
+    this.applyLightingAndQuality();
+  }
+
+  private applyLightingAndQuality(): void {
+    const quality = this.graphicsQuality;
+    const allowShadows = this.shadowsEnabled && quality !== 'low';
+    const bgHex =
+      this.lightingPreset === 'warm'
+        ? 0xf7e7cf
+        : this.lightingPreset === 'evening'
+        ? 0x24344c
+        : this.lightingPreset === 'focus'
+        ? 0xe8eff2
+        : 0xd9ecf2;
+    this.scene.background = new THREE.Color(bgHex);
+    this.hemiLight.intensity = this.lightingPreset === 'evening' ? 0.55 : 0.95;
+    this.sunLight.color.setHex(this.lightingPreset === 'warm' ? 0xffe0a8 : this.lightingPreset === 'evening' ? 0xbcd4ff : 0xfffdf2);
+    this.sunLight.intensity = this.lightingPreset === 'evening' ? 0.85 : 1.3;
+    this.sunLight.castShadow = allowShadows;
     this.scene.environment = quality === 'low' ? null : this.hqEnvTex;
-    this.renderer.toneMappingExposure = quality === 'high' ? 1.15 : 1.02;
+    this.renderer.toneMappingExposure = quality === 'high' ? 1.12 : 1.02;
     this.renderer.setPixelRatio(
       quality === 'high' ? Math.min(window.devicePixelRatio, 2) : quality === 'standard' ? Math.min(window.devicePixelRatio, 1.5) : 1
     );
-    this.renderer.shadowMap.enabled = quality !== 'low';
+    this.renderer.shadowMap.enabled = allowShadows;
   }
 
   setLowSpec(enabled: boolean): void {
@@ -547,9 +633,27 @@ export class EarthSceneManager {
 
   private renderFrame(): void {
     this.timer.update();
-    const dt = this.timer.getDelta();
+    if (this.paused) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    const dt = Math.min(0.05, this.timer.getDelta());
+    const elapsed = this.timer.getElapsed();
     this.controls.update();
 
+    if (this.latestState?.viewMode === 'volcano') {
+      const f = this.latestState.volcanoPhase / 100;
+      const showSmoke = this.particlesEnabled && this.latestState.showAshPath && f > 0.08;
+      const showEmbers = this.particlesEnabled && this.latestState.showLavaPath && f > 0.15;
+      this.volcanoSmokeParticles?.setActive(showSmoke);
+      this.volcanoEmberParticles?.setActive(showEmbers);
+      this.volcanoSmokeParticles?.update(dt, elapsed);
+      this.volcanoEmberParticles?.update(dt, elapsed);
+    }
+    if (this.latestState?.viewMode === 'coast_atmo') {
+      this.coastWindParticles?.setActive(this.particlesEnabled && !this.lowSpec);
+      this.coastWindParticles?.update(dt, elapsed);
+    }
     if (this.latestState?.viewMode === 'rock_lab' && !this.lowSpec) {
       this.rockMeshes.forEach((m) => {
         m.rotation.y += dt * 0.45;
@@ -569,6 +673,9 @@ export class EarthSceneManager {
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
+    this.volcanoSmokeParticles?.dispose();
+    this.volcanoEmberParticles?.dispose();
+    this.coastWindParticles?.dispose();
     this.timer.dispose();
     this.controls.dispose();
     this.renderer.dispose();

@@ -22,6 +22,8 @@ import { computeErosionMetrics, type EarthCommand, type EarthState } from '../co
 import { analyzeFoodWeb, evaluatePlantGrowth, type LifeCommand, type LifeState } from '../core/life.ts';
 import { getMaterialProfileForAsset } from '../core/materialPhysics.ts';
 import { getContentsMass_g, getRecursiveTotalMass_g, getSystemContentsMass_g, kelvinToCelsius } from '../core/physics.ts';
+import { DEFAULT_APP_SETTINGS, type AppSettings, type LightingPreset } from '../core/settingsStore.ts';
+import { soundManager } from '../core/soundManager.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawGroundObserverCanvases } from '../render/AstronomySceneManager.ts';
 import type {
@@ -101,6 +103,9 @@ export interface HudCallbacks {
   onToggleFirstPersonHands: (enabled: boolean) => void;
   onCleanBenchSpills?: () => void;
   getBenchPhysicsSummary?: () => { tippedCount: number; puddleCount: number; fireCount: number };
+  onTogglePause?: () => void;
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
+  onResetSettings?: () => void;
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
 }
@@ -167,6 +172,10 @@ export class HudController {
   private sculptSign: 1 | -1 = 1;
   private graphicsQuality: GraphicsQuality = 'high';
   private teacherModalOpen = false;
+  private pauseMenuOpen = false;
+  private appSettings: AppSettings = { ...DEFAULT_APP_SETTINGS };
+  private mobilePane: 'canvas' | 'left' | 'right' = 'canvas';
+  private toastTimer: number | null = null;
   private session: ActiveSessionContext = { role: 'guest' };
   private studentRecord: StudentSessionRecord | null = null;
   private disambiguation: DisambiguationOption[] | null = null;
@@ -229,6 +238,57 @@ export class HudController {
     this.openStationModal = kind;
   }
 
+  setPauseMenuOpen(open: boolean): void {
+    this.pauseMenuOpen = open;
+    this.renderPauseSettingsModal();
+  }
+
+  isPauseMenuOpen(): boolean {
+    return this.pauseMenuOpen;
+  }
+
+  hasAnyModalOpen(): boolean {
+    return this.pauseMenuOpen || this.teacherModalOpen || this.openStationModal !== null || this.pendingTopicSwitchId !== null;
+  }
+
+  closeTopModal(): boolean {
+    if (this.pendingTopicSwitchId !== null) {
+      this.pendingTopicSwitchId = null;
+      return true;
+    }
+    if (this.openStationModal !== null) {
+      this.openStationModal = null;
+      return true;
+    }
+    if (this.teacherModalOpen) {
+      this.teacherModalOpen = false;
+      return true;
+    }
+    if (this.pauseMenuOpen) {
+      this.pauseMenuOpen = false;
+      return true;
+    }
+    return false;
+  }
+
+  setAppSettings(settings: AppSettings): void {
+    this.appSettings = { ...settings };
+    if (this.pauseMenuOpen) {
+      this.renderPauseSettingsModal();
+    }
+  }
+
+  showToast(messageKo: string): void {
+    const slot = this.root.querySelector('#toast-root');
+    if (!slot) return;
+    slot.innerHTML = `<div class="lab-toast-banner">${messageKo}</div>`;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      slot.innerHTML = '';
+      this.toastTimer = null;
+    }, 1800);
+  }
+
   private mountSkeleton(): void {
     this.root.innerHTML = `
       <div class="app-shell">
@@ -241,7 +301,7 @@ export class HudController {
           <nav class="tab-group" id="room-tabs"></nav>
           <div class="action-group" id="top-actions"></div>
         </header>
-        <main class="workspace">
+        <main class="workspace" id="workspace-root" data-mobile-pane="canvas">
           <aside class="sidebar left" id="left-panel"></aside>
           <section class="viewport-col">
             <div class="task-banner" id="task-banner"></div>
@@ -264,10 +324,17 @@ export class HudController {
           </section>
           <aside class="sidebar right" id="right-panel"></aside>
         </main>
+        <nav class="mobile-bottom-dock" id="mobile-bottom-dock" aria-label="모바일 화면 전환">
+          <button class="mobile-dock-btn active" data-mpane="canvas">🎬 3D 화면</button>
+          <button class="mobile-dock-btn" data-mpane="left">🧰 도구·시약</button>
+          <button class="mobile-dock-btn" data-mpane="right">🎛️ 조작·기록</button>
+        </nav>
         <div id="modal-root"></div>
         <div id="station-modal-root"></div>
         <div id="failure-modal-root"></div>
         <div id="portal-modal-root"></div>
+        <div id="pause-modal-root"></div>
+        <div id="toast-root"></div>
       </div>
     `;
     this.canvasHostA = this.root.querySelector('#canvas-host-a') as HTMLElement;
@@ -275,6 +342,20 @@ export class HudController {
     this.canvasHostB = this.root.querySelector('#canvas-host-b') as HTMLElement;
     this.canvasHostD = this.root.querySelector('#canvas-host-d') as HTMLElement;
     this.astroGroundStrip = this.root.querySelector('#astro-ground-strip') as HTMLElement;
+
+    // Bind responsive mobile bottom dock drawer switcher
+    this.root.querySelectorAll('#mobile-bottom-dock [data-mpane]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPane = btn.getAttribute('data-mpane') as 'canvas' | 'left' | 'right';
+        this.mobilePane = nextPane;
+        const ws = this.root.querySelector('#workspace-root');
+        if (ws) ws.setAttribute('data-mobile-pane', nextPane);
+        this.root.querySelectorAll('#mobile-bottom-dock [data-mpane]').forEach((b) => {
+          b.classList.toggle('active', b.getAttribute('data-mpane') === nextPane);
+        });
+        soundManager.play('click');
+      });
+    });
 
     // Support drag-and-drop from tool cabinet onto the 3D Lab A canvas!
     this.canvasHostA.addEventListener('dragover', (e) => e.preventDefault());
@@ -375,6 +456,7 @@ export class HudController {
     this.renderTeacherModal(stateA, stateC, stateB, stateD);
     this.renderStationModal(stateA);
     this.renderFailureModal(stateA.activeFailure);
+    this.renderPauseSettingsModal();
   }
 
   private renderTopBar(
@@ -448,8 +530,23 @@ export class HudController {
       </div>
       <button class="btn sm" id="btn-undo" ${canUndo ? '' : 'disabled'}>↩️ 되돌리기</button>
       ${isStudent ? '' : '<button class="btn sm grape" id="btn-teacher">📊 평가표</button>'}
+      <button class="btn sm ${this.appSettings.sfxEnabled || this.appSettings.bgmEnabled ? '' : 'danger'}" id="btn-quick-mute" title="소리 켜기/끄기 (단축키 M)">
+        ${this.appSettings.sfxEnabled || this.appSettings.bgmEnabled ? '🔊' : '🔇'}
+      </button>
+      <button class="btn sm ${this.pauseMenuOpen ? 'active' : ''}" id="btn-pause-settings" title="일시정지 및 환경 설정 (단축키 ESC / P)">
+        ${this.pauseMenuOpen ? '▶️ 계속' : '⏸️ 설정'}
+      </button>
       <button class="btn sm danger" id="btn-reset">🔄 처음부터</button>
     `;
+
+    actionsEl.querySelector('#btn-quick-mute')?.addEventListener('click', () => {
+      const anyOn = this.appSettings.sfxEnabled || this.appSettings.bgmEnabled;
+      this.callbacks.onUpdateSettings?.({ sfxEnabled: !anyOn, bgmEnabled: !anyOn });
+      this.showToast(!anyOn ? '🔊 효과음과 배경음악을 켰어요!' : '🔇 모든 소리를 껐어요 (음소거)');
+    });
+    actionsEl.querySelector('#btn-pause-settings')?.addEventListener('click', () => {
+      this.callbacks.onTogglePause?.();
+    });
 
     actionsEl.querySelector('#btn-open-portal')?.addEventListener('click', () => {
       this.callbacks.onOpenPortal(isStudent ? 'student' : 'teacher');
@@ -802,23 +899,37 @@ export class HudController {
             ? `[E] ${near.promptKo}`
             : '';
 
+        const hintHtml =
+          this.appSettings.showShortcutHints && !this.pauseMenuOpen
+            ? `<div class="shortcut-hint-strip">${
+                exp
+                  ? '⌨️ WASD/방향키 이동 · Shift 달리기 · E 상호작용 · Tab 실험대 · ESC 설정'
+                  : '⌨️ 드래그 이동 · 방향키 미세조정 · Q/E 회전 · F 확대 · R 원위치 · ESC 설정'
+              }</div>`
+            : '';
+
         advSlot.innerHTML = `
+          ${hintHtml}
           <div class="adv-mode-pill">
             <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 교실 탐험 (캐릭터 조종)</button>
             <button class="btn sm ${!exp ? 'primary' : ''}" id="btn-adv-bench">🔬 실험 책상 집중</button>
           </div>
           ${
             exp
-              ? `<div class="adv-dpad" id="adv-dpad">
-                  <button data-dx="0" data-dy="1" style="left:54px;top:0">앞</button>
-                  <button data-dx="0" data-dy="-1" style="left:54px;top:106px">뒤</button>
-                  <button data-dx="-1" data-dy="0" style="left:0;top:53px">왼</button>
-                  <button data-dx="1" data-dy="0" style="left:108px;top:53px">오른</button>
+              ? `<div class="adv-joystick-pad" id="adv-joystick" aria-label="가상 이동 조이스틱">
+                  <div class="adv-joystick-ring-labels">
+                    <span style="top:6px;left:50%;transform:translateX(-50%)">앞</span>
+                    <span style="bottom:6px;left:50%;transform:translateX(-50%)">뒤</span>
+                    <span style="left:8px;top:50%;transform:translateY(-50%)">왼</span>
+                    <span style="right:8px;top:50%;transform:translateY(-50%)">오른</span>
+                  </div>
+                  <div class="adv-joystick-knob" id="adv-joystick-knob"></div>
                 </div>
                 <div class="adv-carry-pill">🎒 손에 든 도구: <b>${carry ? carry.labelKo : '없음'}</b></div>
                 ${
                   near
-                    ? `<button class="btn active adv-interact-prompt" id="btn-adv-interact">${promptText}</button>`
+                    ? `<button class="btn active adv-interact-prompt" id="btn-adv-interact">${promptText}</button>
+                       <button class="adv-action-fab" id="btn-adv-fab-interact" title="가까운 구역 상호작용 (E)">⚡<span>열기</span></button>`
                     : ''
                 }`
               : ''
@@ -828,19 +939,56 @@ export class HudController {
         advSlot.querySelector('#btn-adv-explore')?.addEventListener('click', () => this.callbacks.onSetExploreMode(true));
         advSlot.querySelector('#btn-adv-bench')?.addEventListener('click', () => this.callbacks.onSetExploreMode(false));
         advSlot.querySelector('#btn-adv-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
-        advSlot.querySelectorAll('#adv-dpad button').forEach((b) => {
-          const dx = Number(b.getAttribute('data-dx'));
-          const dy = Number(b.getAttribute('data-dy'));
-          const start = (ev: Event) => {
-            ev.preventDefault();
-            this.callbacks.onAdventureDpad(dx, dy);
+        advSlot.querySelector('#btn-adv-fab-interact')?.addEventListener('click', () => this.callbacks.onAdventureInteract());
+
+        // Smooth 360-degree touch & mouse virtual analog thumbstick!
+        const joyPad = advSlot.querySelector('#adv-joystick') as HTMLElement | null;
+        const joyKnob = advSlot.querySelector('#adv-joystick-knob') as HTMLElement | null;
+        if (joyPad && joyKnob) {
+          let activePointerId: number | null = null;
+          const maxR = 42;
+          const updateFromPointer = (clientX: number, clientY: number) => {
+            const rect = joyPad.getBoundingClientRect();
+            const cx = rect.left + rect.width * 0.5;
+            const cy = rect.top + rect.height * 0.5;
+            let dx = clientX - cx;
+            let dy = clientY - cy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxR) {
+              dx = (dx / dist) * maxR;
+              dy = (dy / dist) * maxR;
+            }
+            joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+            const nx = Math.abs(dx) < 5 ? 0 : dx / maxR;
+            const ny = Math.abs(dy) < 5 ? 0 : -dy / maxR;
+            this.callbacks.onAdventureDpad(nx, ny);
           };
-          const stop = () => this.callbacks.onAdventureDpad(0, 0);
-          b.addEventListener('pointerdown', start);
-          b.addEventListener('pointerup', stop);
-          b.addEventListener('pointerleave', stop);
-          b.addEventListener('pointercancel', stop);
-        });
+          const resetJoy = () => {
+            activePointerId = null;
+            joyKnob.style.transform = 'translate(0px, 0px)';
+            this.callbacks.onAdventureDpad(0, 0);
+          };
+          joyPad.addEventListener('pointerdown', (ev) => {
+            ev.preventDefault();
+            activePointerId = ev.pointerId;
+            try {
+              joyPad.setPointerCapture(ev.pointerId);
+            } catch {
+              // ignore
+            }
+            updateFromPointer(ev.clientX, ev.clientY);
+          });
+          joyPad.addEventListener('pointermove', (ev) => {
+            if (activePointerId !== ev.pointerId) return;
+            ev.preventDefault();
+            updateFromPointer(ev.clientX, ev.clientY);
+          });
+          joyPad.addEventListener('pointerup', (ev) => {
+            if (activePointerId !== ev.pointerId) return;
+            resetJoy();
+          });
+          joyPad.addEventListener('pointercancel', resetJoy);
+        }
       }
     }
 
@@ -2258,6 +2406,225 @@ export class HudController {
     });
     root.querySelector('#btn-fail-dismiss')?.addEventListener('click', () => {
       this.callbacks.onCommand({ action: 'dismiss_failure', source: 'ui' });
+    });
+  }
+
+  private renderPauseSettingsModal(): void {
+    const root = this.root.querySelector('#pause-modal-root');
+    if (!root) return;
+    if (!this.pauseMenuOpen) {
+      root.innerHTML = '';
+      return;
+    }
+
+    const s = this.appSettings;
+    const lightingOptions: Array<{ id: LightingPreset; label: string }> = [
+      { id: 'sunny', label: '☀️ 맑은 오전' },
+      { id: 'warm', label: '🌅 따스한 오후' },
+      { id: 'evening', label: '🌙 저녁 램프' },
+      { id: 'focus', label: '🔬 정밀 관찰' }
+    ];
+
+    root.innerHTML = `
+      <div class="modal-backdrop" id="pause-backdrop">
+        <div class="modal-panel" style="max-width:740px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <h2 style="margin:0;color:#1f3d5c">⏸️ 일시정지 · 과학실 환경 설정</h2>
+            <button class="btn primary" id="btn-pause-resume">▶️ 실험 계속하기 (ESC)</button>
+          </div>
+          <div class="notice">시뮬레이션 시간·열전달·물리 움직임이 안전하게 일시정지되었습니다. 설정은 자동 저장됩니다.</div>
+
+          <div class="settings-section">
+            <h3>🔊 소리 · 배경음악 (BGM / 효과음)</h3>
+            <div class="settings-row">
+              <button class="btn sm ${s.bgmEnabled ? 'active' : ''}" id="set-bgm-toggle" style="min-width:136px">
+                ${s.bgmEnabled ? '🎵 배경음악 ON' : '🔇 배경음악 OFF'}
+              </button>
+              <div class="settings-slider-wrap">
+                <input type="range" id="set-bgm-vol" min="0" max="100" value="${Math.round(s.bgmVolume * 100)}" aria-label="배경음악 볼륨" />
+                <b id="set-bgm-vol-val" style="min-width:44px;text-align:right">${Math.round(s.bgmVolume * 100)}%</b>
+              </div>
+            </div>
+            <div class="settings-row">
+              <button class="btn sm ${s.sfxEnabled ? 'active' : ''}" id="set-sfx-toggle" style="min-width:136px">
+                ${s.sfxEnabled ? '🔔 효과음 ON' : '🔕 효과음 OFF'}
+              </button>
+              <div class="settings-slider-wrap">
+                <input type="range" id="set-sfx-vol" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" aria-label="효과음 볼륨" />
+                <b id="set-sfx-vol-val" style="min-width:44px;text-align:right">${Math.round(s.sfxVolume * 100)}%</b>
+              </div>
+              <button class="btn sm mint" id="set-sfx-test">🎵 소리 테스트</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3>☀️ 조명 · 그림자 · 파티클 · 화질</h3>
+            <div class="settings-row">
+              <b>교실 조명 분위기</b>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${lightingOptions
+                  .map(
+                    (opt) =>
+                      `<button class="btn sm ${s.lightingPreset === opt.id ? 'active' : ''}" data-lighting="${opt.id}">${opt.label}</button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+            <div class="settings-row">
+              <button class="btn sm ${s.shadowsEnabled ? 'active' : ''}" id="set-shadows-toggle">
+                ${s.shadowsEnabled ? '🌗 부드러운 그림자 ON' : '🌗 그림자 OFF'}
+              </button>
+              <button class="btn sm ${s.particlesEnabled ? 'active' : ''}" id="set-particles-toggle">
+                ${s.particlesEnabled ? '✨ 파티클·빛줄기 ON' : '✨ 파티클 OFF'}
+              </button>
+              <button class="btn sm ${s.showShortcutHints ? 'active' : ''}" id="set-hints-toggle">
+                ${s.showShortcutHints ? '⌨️ 단축키 안내 ON' : '⌨️ 단축키 안내 OFF'}
+              </button>
+            </div>
+            <div class="settings-row">
+              <b>그래픽 화질</b>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn sm ${this.graphicsQuality === 'high' ? 'grape' : ''}" data-set-quality="high">✨ 고품질</button>
+                <button class="btn sm ${this.graphicsQuality === 'standard' ? 'primary' : ''}" data-set-quality="standard">⚡ 일반</button>
+                <button class="btn sm ${this.graphicsQuality === 'low' ? 'mint' : ''}" data-set-quality="low">🔋 저사양</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3>🎮 조작 감도 · 키보드 단축키 안내</h3>
+            <div class="settings-row">
+              <b style="min-width:128px">카메라 회전 감도</b>
+              <div class="settings-slider-wrap">
+                <input type="range" id="set-cam-sens" min="50" max="200" step="10" value="${Math.round(s.cameraSensitivity * 100)}" aria-label="카메라 회전 감도" />
+                <b id="set-cam-sens-val" style="min-width:48px;text-align:right">${s.cameraSensitivity.toFixed(1)}×</b>
+              </div>
+            </div>
+            <div class="settings-row">
+              <b style="min-width:128px">캐릭터 이동 속도</b>
+              <div class="settings-slider-wrap">
+                <input type="range" id="set-move-spd" min="60" max="160" step="10" value="${Math.round(s.moveSpeed * 100)}" aria-label="캐릭터 이동 속도" />
+                <b id="set-move-spd-val" style="min-width:48px;text-align:right">${s.moveSpeed.toFixed(1)}×</b>
+              </div>
+            </div>
+            <div class="shortcut-grid">
+              <div class="shortcut-item"><span>일시정지 · 설정</span><kbd>ESC / P</kbd></div>
+              <div class="shortcut-item"><span>소리 음소거 토글</span><kbd>M</kbd></div>
+              <div class="shortcut-item"><span>탐험 ↔ 실험대 전환</span><kbd>Tab</kbd></div>
+              <div class="shortcut-item"><span>캐릭터 이동 / 달리기</span><kbd>WASD + Shift</kbd></div>
+              <div class="shortcut-item"><span>구역 상호작용</span><kbd>E / Space</kbd></div>
+              <div class="shortcut-item"><span>선택 도구 미세 이동</span><kbd>방향키</kbd></div>
+              <div class="shortcut-item"><span>선택 도구 회전</span><kbd>Q / E</kbd></div>
+              <div class="shortcut-item"><span>카메라 확대·축소</span><kbd>+ / -</kbd></div>
+              <div class="shortcut-item"><span>선택 도구 확대 / 원위치</span><kbd>F / R</kbd></div>
+              <div class="shortcut-item"><span>1인칭 손 표시</span><kbd>H</kbd></div>
+              <div class="shortcut-item"><span>실행 취소 / 도구 치우기</span><kbd>Ctrl+Z / Del</kbd></div>
+              <div class="shortcut-item"><span>실험실 빠른 전환</span><kbd>1 ~ 5</kbd></div>
+            </div>
+          </div>
+
+          <div class="inspector-row" style="justify-content:space-between">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn sm" id="btn-pause-cam-reset">🏠 카메라 원위치</button>
+              <button class="btn sm" id="btn-pause-clean">🧹 실험대 정리</button>
+              <button class="btn sm danger" id="btn-pause-reset-settings">🔄 설정 기본값</button>
+            </div>
+            <button class="btn primary" id="btn-pause-resume-bottom">▶️ 계속하기</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const resume = () => this.callbacks.onTogglePause?.();
+    root.querySelector('#btn-pause-resume')?.addEventListener('click', resume);
+    root.querySelector('#btn-pause-resume-bottom')?.addEventListener('click', resume);
+    root.querySelector('#pause-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === root.querySelector('#pause-backdrop')) resume();
+    });
+
+    root.querySelector('#set-bgm-toggle')?.addEventListener('click', () => {
+      this.callbacks.onUpdateSettings?.({ bgmEnabled: !s.bgmEnabled });
+      soundManager.play('click');
+    });
+    root.querySelector('#set-sfx-toggle')?.addEventListener('click', () => {
+      this.callbacks.onUpdateSettings?.({ sfxEnabled: !s.sfxEnabled });
+    });
+    root.querySelector('#set-bgm-vol')?.addEventListener('input', (e) => {
+      const pct = Number((e.target as HTMLInputElement).value);
+      const valEl = root.querySelector('#set-bgm-vol-val');
+      if (valEl) valEl.textContent = `${pct}%`;
+      this.callbacks.onUpdateSettings?.({ bgmVolume: pct / 100 });
+    });
+    root.querySelector('#set-sfx-vol')?.addEventListener('input', (e) => {
+      const pct = Number((e.target as HTMLInputElement).value);
+      const valEl = root.querySelector('#set-sfx-vol-val');
+      if (valEl) valEl.textContent = `${pct}%`;
+      this.callbacks.onUpdateSettings?.({ sfxVolume: pct / 100 });
+    });
+    root.querySelector('#set-sfx-test')?.addEventListener('click', () => {
+      soundManager.unlock();
+      soundManager.play('success');
+    });
+
+    root.querySelectorAll('[data-lighting]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const preset = b.getAttribute('data-lighting') as LightingPreset;
+        this.callbacks.onUpdateSettings?.({ lightingPreset: preset });
+        soundManager.play('click');
+      });
+    });
+    root.querySelector('#set-shadows-toggle')?.addEventListener('click', () => {
+      this.callbacks.onUpdateSettings?.({ shadowsEnabled: !s.shadowsEnabled });
+      soundManager.play('click');
+    });
+    root.querySelector('#set-particles-toggle')?.addEventListener('click', () => {
+      this.callbacks.onUpdateSettings?.({ particlesEnabled: !s.particlesEnabled });
+      soundManager.play('click');
+    });
+    root.querySelector('#set-hints-toggle')?.addEventListener('click', () => {
+      this.callbacks.onUpdateSettings?.({ showShortcutHints: !s.showShortcutHints });
+      soundManager.play('click');
+    });
+    root.querySelectorAll('[data-set-quality]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const q = b.getAttribute('data-set-quality') as GraphicsQuality;
+        this.graphicsQuality = q;
+        this.callbacks.onSetGraphicsQuality(q);
+        soundManager.play('click');
+        this.renderPauseSettingsModal();
+      });
+    });
+
+    root.querySelector('#set-cam-sens')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value) / 100;
+      const valEl = root.querySelector('#set-cam-sens-val');
+      if (valEl) valEl.textContent = `${v.toFixed(1)}×`;
+      this.callbacks.onUpdateSettings?.({ cameraSensitivity: v });
+    });
+    root.querySelector('#set-move-spd')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value) / 100;
+      const valEl = root.querySelector('#set-move-spd-val');
+      if (valEl) valEl.textContent = `${v.toFixed(1)}×`;
+      this.callbacks.onUpdateSettings?.({ moveSpeed: v });
+    });
+
+    root.querySelector('#btn-pause-cam-reset')?.addEventListener('click', () => {
+      this.callbacks.onResetCamera();
+      this.callbacks.onResetAstroCamera();
+      this.callbacks.onResetEarthCamera();
+      this.callbacks.onResetLifeCamera();
+      soundManager.play('zoom');
+      this.showToast('🏠 카메라를 원래 위치로 맞췄어요!');
+    });
+    root.querySelector('#btn-pause-clean')?.addEventListener('click', () => {
+      this.callbacks.onCleanBenchSpills?.();
+      soundManager.play('success');
+      this.showToast('🧹 실험대를 깨끗하게 정리했어요!');
+    });
+    root.querySelector('#btn-pause-reset-settings')?.addEventListener('click', () => {
+      this.callbacks.onResetSettings?.();
+      soundManager.play('click');
+      this.showToast('🔄 설정을 기본값으로 되돌렸어요!');
     });
   }
 }
