@@ -730,17 +730,18 @@ export class AstronomySceneManager {
 
     // 2. Universal Stereoscopic Dual-Eye Split-Screen VR Mode (works on phones, tablets & desktop!)
     this.vrMode = 'stereo';
+    // Emit immediately BEFORE optional fullscreen request so VR divider & exit button appear on the very same frame!
+    this.emitSkyVrStatus('🥽 입체 분할 VR 모드 ON! 카드보드/VR 고글에 끼우거나 360° 둘러보세요 (ESC 종료)');
     if (!this.gyroEnabled && typeof window !== 'undefined' && 'ontouchstart' in window) {
       void this.toggleGyroSensor();
     }
     try {
       if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
+        void document.documentElement.requestFullscreen().catch(() => {});
       }
     } catch {
       // ignore if fullscreen blocked in embedded preview
     }
-    this.emitSkyVrStatus('🥽 입체 분할 VR 모드 ON! 카드보드/VR 고글에 끼우거나 360° 둘러보세요 (ESC 종료)');
     return this.getKoreaSkyVrStatus();
   }
 
