@@ -1,4 +1,4 @@
-import type { SolarBodyId } from './solarSystemData.ts';
+import type { SolarBodyId, SolarMoonId } from './solarSystemData.ts';
 import type { LabMode } from './types.ts';
 
 export type AstroViewMode = 'solar_system' | 'korea_sky' | 'earth_moon';
@@ -34,9 +34,12 @@ export interface AstronomyState {
   northSkyHourOffset: number; // 0..24 hr for 4-2-02 Big Dipper & Cassiopeia rotation
   moonDayIndex: number; // 0..14 index in 4-2-01 date observation log
   timePaused: boolean;
-  // Enhanced Observatory modes: 3D Solar System 8 Planets + Korea Ground Night Sky (37.5°N)
+  // Enhanced Observatory modes: 3D Solar System 8 Planets + Famous Moons + Orbit Sim + Korea Night Sky (37.5°N)
   astroViewMode: AstroViewMode;
   selectedPlanetId: SolarBodyId | null;
+  selectedMoonId: SolarMoonId | null;
+  orbitSimPlaying: boolean;
+  orbitSimSpeed: number; // 0.5 | 1 | 3 | 8
   koreaMonth: number; // 1..12
   koreaHour_kst: number; // 0..24 (e.g. 21 = 저녁 9시)
   koreaLookAzimuth_deg: number; // 0=N, 90=E, 180=S, 270=W
@@ -145,6 +148,8 @@ export type AstroCommand =
   | { action: 'step_time'; deltaSpin_deg?: number; deltaOrbit_deg?: number }
   | { action: 'set_astro_view'; viewMode: AstroViewMode }
   | { action: 'select_planet'; planetId: SolarBodyId | null }
+  | { action: 'select_moon'; moonId: SolarMoonId | null }
+  | { action: 'set_orbit_sim'; playing?: boolean; speed?: number }
   | { action: 'set_korea_sky'; month?: number; hour_kst?: number; azimuth_deg?: number }
   | { action: 'switch_task'; taskId: string }
   | { action: 'set_mode'; mode: LabMode }
@@ -412,6 +417,9 @@ export function createInitialLabCState(): AstronomyState {
     timePaused: true,
     astroViewMode: 'solar_system',
     selectedPlanetId: null,
+    selectedMoonId: null,
+    orbitSimPlaying: true,
+    orbitSimSpeed: 1,
     koreaMonth: 1,
     koreaHour_kst: 21,
     koreaLookAzimuth_deg: 180,
@@ -545,8 +553,20 @@ export class AstronomyEngine {
         break;
       case 'select_planet':
         next.selectedPlanetId = cmd.planetId;
+        next.selectedMoonId = null;
         recordUndo = false;
         detail = cmd.planetId ? `행성 확대 관찰: ${cmd.planetId}` : '태양계 전체 보기';
+        break;
+      case 'select_moon':
+        next.selectedMoonId = cmd.moonId;
+        recordUndo = false;
+        detail = cmd.moonId ? `위성 확대 관찰: ${cmd.moonId}` : '위성 확대 해제';
+        break;
+      case 'set_orbit_sim':
+        if (typeof cmd.playing === 'boolean') next.orbitSimPlaying = cmd.playing;
+        if (typeof cmd.speed === 'number') next.orbitSimSpeed = Math.max(0.25, Math.min(16, cmd.speed));
+        recordUndo = false;
+        detail = `공전 시뮬레이션 ${next.orbitSimPlaying ? '재생' : '정지'} (${next.orbitSimSpeed}×)`;
         break;
       case 'set_korea_sky':
         if (typeof cmd.month === 'number') next.koreaMonth = Math.max(1, Math.min(12, Math.round(cmd.month)));
@@ -621,7 +641,9 @@ export class AstronomyEngine {
       cmd.action !== 'switch_task' &&
       cmd.action !== 'set_mode' &&
       cmd.action !== 'set_astro_view' &&
-      cmd.action !== 'select_planet'
+      cmd.action !== 'select_planet' &&
+      cmd.action !== 'select_moon' &&
+      cmd.action !== 'set_orbit_sim'
     ) {
       next.tick += 1;
     }

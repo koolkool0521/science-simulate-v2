@@ -9,8 +9,11 @@ import {
 import {
   getVisibleKoreaConstellations,
   SOLAR_BODY_BY_ID,
+  SOLAR_MOON_BY_ID,
+  SOLAR_MOONS,
   SOLAR_SYSTEM_BODIES,
-  type SolarBodyId
+  type SolarBodyId,
+  type SolarMoonId
 } from '../core/solarSystemData.ts';
 
 export function renderAstroLeftPanel(
@@ -39,6 +42,16 @@ export function renderAstroLeftPanel(
             `<button class="btn sm ${state.selectedPlanetId === b.id ? 'active' : ''}" data-astro-planet="${b.id}" style="min-height:42px;font-size:15px">${b.nameKo}</button>`
         ).join('')}
         <button class="btn sm primary" id="astro-planet-all" style="min-height:42px;font-size:15px">🌌 전체 보기</button>
+      </div>
+    </div>
+
+    <div class="card astro-pro-card">
+      <h3>🛰️ 유명 위성 9종 바로 확대</h3>
+      <div class="inspector-row">
+        ${SOLAR_MOONS.map(
+          (mn) =>
+            `<button class="btn sm ${state.selectedMoonId === mn.id ? 'active' : ''}" data-astro-moon="${mn.id}" style="min-height:40px;font-size:14px">${mn.parentNameKo} · ${mn.nameKo}</button>`
+        ).join('')}
       </div>
     </div>
 
@@ -113,6 +126,16 @@ export function renderAstroLeftPanel(
     onAstroCommand({ action: 'select_planet', planetId: null });
   });
 
+  container.querySelectorAll('[data-astro-moon]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const mid = b.getAttribute('data-astro-moon') as SolarMoonId;
+      const mInfo = SOLAR_MOON_BY_ID[mid];
+      onAstroCommand({ action: 'set_astro_view', viewMode: 'solar_system' });
+      if (mInfo) onAstroCommand({ action: 'select_planet', planetId: mInfo.parentId });
+      onAstroCommand({ action: 'select_moon', moonId: mid });
+    });
+  });
+
   const bindRange = (sel: string, cb: (v: number) => void) => {
     container.querySelector(sel)?.addEventListener('input', (e) => {
       cb(Number((e.target as HTMLInputElement).value));
@@ -159,10 +182,24 @@ export function renderAstroRightPanel(
   const m = computeAstronomyMetrics(state);
   const daily = buildDailyObservationCurve(state.observerLat_deg, state.axialTilt_deg, state.orbitAngle_deg);
   const monthly = buildMonthlySolarTable(state.observerLat_deg, state.axialTilt_deg);
+  const selMoon = state.selectedMoonId ? SOLAR_MOON_BY_ID[state.selectedMoonId] : null;
   const selPlanet = state.selectedPlanetId ? SOLAR_BODY_BY_ID[state.selectedPlanetId] : null;
   const visibleKorea = getVisibleKoreaConstellations(state.koreaMonth, state.koreaHour_kst, 37.5);
 
-  const planetGuideHtml = selPlanet
+  const planetGuideHtml = selMoon
+    ? `
+      <div class="card astro-pro-card" style="border-color:${selMoon.accentHex};background:#0e1e38">
+        <h3 style="color:${selMoon.accentHex}">🛰️ ${selMoon.parentNameKo}의 위성 · ${selMoon.nameKo} 핵심 정리</h3>
+        <div class="astro-fact-summary">${selMoon.summaryKo}</div>
+        <ul class="astro-fact-list">
+          ${selMoon.keyFactsKo.map((f) => `<li>${f}</li>`).join('')}
+        </ul>
+        <div class="notice" style="background:rgba(56,189,248,0.16);border-color:#38bdf8;color:#e0f2fe;font-size:14px">
+          🔎 ${selMoon.observePointKo}
+        </div>
+      </div>
+    `
+    : selPlanet
     ? `
       <div class="card astro-pro-card" style="border-color:${selPlanet.accentHex};background:#0e1e38">
         <h3 style="color:${selPlanet.accentHex}">🪐 ${selPlanet.nameKo} 초등 교과 핵심 정리</h3>

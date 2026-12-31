@@ -15,7 +15,7 @@ import { type LifeCommand, LifeEngine, type LifeState } from './core/life.ts';
 import { type AppSettings, SettingsStore } from './core/settingsStore.ts';
 import { soundManager } from './core/soundManager.ts';
 import type { ApparatusType, Command, LabMode, LabObject, RoomId, RoomState } from './core/types.ts';
-import { AstronomySceneManager } from './render/AstronomySceneManager.ts';
+import { AstronomySceneManager, drawUnifiedObservatoryCanvas } from './render/AstronomySceneManager.ts';
 import { EarthSceneManager } from './render/EarthSceneManager.ts';
 import { LabSceneManager } from './render/LabSceneManager.ts';
 import { LifeSceneManager } from './render/LifeSceneManager.ts';
@@ -532,6 +532,7 @@ const hud = new HudController(appRoot, {
     applyAppSettings(next);
     refreshAll(false);
   },
+  getAstroOrbitSimDays: () => sceneC?.getOrbitSimElapsedDays() ?? 0,
   anatomyActions: {
     getTelemetry: () => sceneD?.getAnatomyTelemetry() ?? null,
     getLayers: () =>
@@ -840,6 +841,11 @@ sceneC = new AstronomySceneManager(hud.getAstroCanvasHost(), {
     soundManager.play(planetId ? 'zoom' : 'click');
     engineC.execute({ action: 'select_planet', planetId });
     refreshAll(false);
+  },
+  onSelectMoon: (moonId) => {
+    soundManager.play(moonId ? 'zoom' : 'click');
+    engineC.execute({ action: 'select_moon', moonId });
+    refreshAll(false);
   }
 });
 
@@ -891,6 +897,12 @@ window.addEventListener('keydown', (e) => {
     }
     if (hud.hasAnyModalOpen()) {
       hud.closeTopModal();
+      refreshAll(false);
+      return;
+    }
+    if (activeRoomTab === 'C' && engineC.getState().selectedMoonId) {
+      engineC.execute({ action: 'select_moon', moonId: null });
+      soundManager.play('click');
       refreshAll(false);
       return;
     }
@@ -1074,3 +1086,12 @@ window.addEventListener('keyup', (e) => {
 });
 
 refreshAll(false);
+
+// Refresh live elapsed orbital days on the unified observatory canvas when orbital simulation is running!
+window.setInterval(() => {
+  if (activeRoomTab !== 'C' || isPaused) return;
+  const stC = engineC.getState();
+  if (stC.astroViewMode !== 'solar_system' || !stC.orbitSimPlaying) return;
+  const cv = document.getElementById('astro-unified-canvas') as HTMLCanvasElement | null;
+  if (cv) drawUnifiedObservatoryCanvas(cv, stC, sceneC.getOrbitSimElapsedDays());
+}, 450);

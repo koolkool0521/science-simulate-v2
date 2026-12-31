@@ -312,6 +312,287 @@ export const SOLAR_BODY_BY_ID: Record<SolarBodyId, SolarBodyInfo> = Object.fromE
   SOLAR_SYSTEM_BODIES.map((b) => [b.id, b])
 ) as Record<SolarBodyId, SolarBodyInfo>;
 
+// ==================== FAMOUS SOLAR SYSTEM MOONS CATALOG (9 ICONIC MOONS) ====================
+
+export type SolarMoonId =
+  | 'moon'
+  | 'phobos'
+  | 'io'
+  | 'europa'
+  | 'ganymede'
+  | 'callisto'
+  | 'titan'
+  | 'enceladus'
+  | 'triton';
+
+export interface SolarMoonInfo {
+  id: SolarMoonId;
+  parentId: SolarBodyId;
+  parentNameKo: string;
+  nameKo: string;
+  nameEn: string;
+  categoryKo: string;
+  relativeDiameterEarth: number;
+  orbitPeriodDays: number;
+  orbitPeriodKo: string;
+  visualRadius: number;
+  orbitRadius: number;
+  orbitSpeed: number; // rad/s at 1x speed (negative = retrograde!)
+  orbitInclinationDeg: number;
+  accentHex: string;
+  textureUrl: string;
+  fallbackColorHex: number;
+  curriculumGradeKo: string;
+  summaryKo: string;
+  keyFactsKo: string[];
+  observePointKo: string;
+}
+
+export const SOLAR_MOONS: SolarMoonInfo[] = [
+  {
+    id: 'moon',
+    parentId: 'earth',
+    parentNameKo: '지구',
+    nameKo: '달',
+    nameEn: 'Moon',
+    categoryKo: '지구의 유일한 자연 위성',
+    relativeDiameterEarth: 0.27,
+    orbitPeriodDays: 27.3,
+    orbitPeriodKo: '약 27.3일 (모양 주기 약 29.5일)',
+    visualRadius: 0.056,
+    orbitRadius: 0.44,
+    orbitSpeed: 1.05,
+    orbitInclinationDeg: 5.1,
+    accentHex: '#e2e8f0',
+    textureUrl: '/textures/moon-surface.jpg',
+    fallbackColorHex: 0xcbd5e1,
+    curriculumGradeKo: '초등 4·6학년 · 지구와 달의 운동',
+    summaryKo: '지구 둘레를 돌며 스스로 빛을 내지 않고 태양빛을 반사해 초승달·보름달 등 여러 모양으로 보이는 위성이에요.',
+    keyFactsKo: [
+      '지름은 지구의 약 1/4(0.27배)이며, 물과 공기가 없어 수많은 운석 구덩이(크레이터)가 그대로 남아 있어요.',
+      '지구 주위를 서쪽에서 동쪽으로 공전하며, 밀물과 썰물(조석 현상)을 일으킵니다.',
+      '인류가 직접 발을 디딘(아폴로 계획) 유일한 우주 천체입니다.'
+    ],
+    observePointKo: '밝은 고지대와 어두운 현무암 지대(달의 바다), 크고 작은 운석 구덩이를 가까이 살펴보세요!'
+  },
+  {
+    id: 'phobos',
+    parentId: 'mars',
+    parentNameKo: '화성',
+    nameKo: '포보스',
+    nameEn: 'Phobos',
+    categoryKo: '화성의 안쪽 위성 (초고속 공전)',
+    relativeDiameterEarth: 0.002,
+    orbitPeriodDays: 0.32,
+    orbitPeriodKo: '약 7시간 39분 (하루에 3번 공전)',
+    visualRadius: 0.044,
+    orbitRadius: 0.36,
+    orbitSpeed: 2.15,
+    orbitInclinationDeg: 1.1,
+    accentHex: '#a8a29e',
+    textureUrl: '/textures/planets/moons/phobos.jpg',
+    fallbackColorHex: 0x78716c,
+    curriculumGradeKo: '초등 5학년 심화 · 화성의 위성',
+    summaryKo: '화성 아주 가까이에서 화성이 자전하는 것보다 더 빠르게 도는 작고 울퉁불퉁한 암석 위성이에요.',
+    keyFactsKo: [
+      '화성의 자전보다 빠르게 공전하기 때문에 화성 하늘에서는 서쪽에서 떠서 동쪽으로 지는 신기한 현상이 나타나요.',
+      '표면에 지름 약 9km나 되는 거대한 스티크니 운석 구덩이와 나란한 홈 줄무늬가 있습니다.',
+      '크기가 작아(지름 약 22km) 중력이 약해서 완벽한 공 모양이 되지 못했어요.'
+    ],
+    observePointKo: '어두운 회갈색 표면 위의 거대한 운석 구덩이와 길게 파인 홈 자국을 찾아보세요!'
+  },
+  {
+    id: 'io',
+    parentId: 'jupiter',
+    parentNameKo: '목성',
+    nameKo: '이오',
+    nameEn: 'Io',
+    categoryKo: '목성 갈릴레이 위성 · 화산의 세계',
+    relativeDiameterEarth: 0.29,
+    orbitPeriodDays: 1.77,
+    orbitPeriodKo: '약 1.8일',
+    visualRadius: 0.064,
+    orbitRadius: 0.66,
+    orbitSpeed: 1.75,
+    orbitInclinationDeg: 0.5,
+    accentHex: '#facc15',
+    textureUrl: '/textures/planets/moons/io.jpg',
+    fallbackColorHex: 0xfacc15,
+    curriculumGradeKo: '초등 5학년 심화 · 목성의 갈릴레이 위성',
+    summaryKo: '태양계에서 화산 활동이 가장 활발해 노란 유황과 붉은 용암이 끊임없이 뿜어져 나오는 위성이에요.',
+    keyFactsKo: [
+      '갈릴레이가 1610년 망원경으로 처음 발견한 목성의 4대 위성 중 가장 안쪽에 있어요.',
+      '거대한 목성의 강한 중력에 끌리고 눌리면서 내부가 뜨거워져 400개 이상의 활화산이 활동합니다.',
+      '유황 성분 때문에 노란색·주황색·흰색이 섞인 피자 같은 알록달록한 표면이 특징이에요.'
+    ],
+    observePointKo: '노란 유황 평원 곳곳에 점처럼 찍힌 어두운 화산 분화구와 주황빛 화산재를 살펴보세요!'
+  },
+  {
+    id: 'europa',
+    parentId: 'jupiter',
+    parentNameKo: '목성',
+    nameKo: '유로파',
+    nameEn: 'Europa',
+    categoryKo: '목성 갈릴레이 위성 · 얼음 바다 세계',
+    relativeDiameterEarth: 0.25,
+    orbitPeriodDays: 3.55,
+    orbitPeriodKo: '약 3.6일',
+    visualRadius: 0.060,
+    orbitRadius: 0.84,
+    orbitSpeed: 1.32,
+    orbitInclinationDeg: 0.8,
+    accentHex: '#e0f2fe',
+    textureUrl: '/textures/planets/moons/europa.jpg',
+    fallbackColorHex: 0xe2e8f0,
+    curriculumGradeKo: '초등 5학년 심화 · 목성의 갈릴레이 위성',
+    summaryKo: '두꺼운 얼음 껍질 아래에 지구보다 많은 액체 바다가 숨어 있을 것으로 기대되는 매끈한 얼음 위성이에요.',
+    keyFactsKo: [
+      '운석 구덩이가 거의 없고, 대신 붉은빛 갈색의 길고 가는 얼음 균열 무늬가 온 표면을 감싸고 있어요.',
+      '두꺼운 얼음 아래에 액체 상태의 소금물 바다가 존재할 가능성이 커서 생명체 탐사 1순위 천체로 꼽힙니다.',
+      '크기는 지구의 달보다 약간 작지만(약 0.9배) 얼음 표면이 빛을 잘 반사해 매우 밝아요.'
+    ],
+    observePointKo: '하얀 얼음 표면 위로 거미줄처럼 길게 교차하는 적갈색 균열 선을 확대해 보세요!'
+  },
+  {
+    id: 'ganymede',
+    parentId: 'jupiter',
+    parentNameKo: '목성',
+    nameKo: '가니메데',
+    nameEn: 'Ganymede',
+    categoryKo: '목성 갈릴레이 위성 · 태양계 최대 위성',
+    relativeDiameterEarth: 0.41,
+    orbitPeriodDays: 7.15,
+    orbitPeriodKo: '약 7.2일',
+    visualRadius: 0.082,
+    orbitRadius: 1.05,
+    orbitSpeed: 0.95,
+    orbitInclinationDeg: 0.6,
+    accentHex: '#cbd5e1',
+    textureUrl: '/textures/planets/moons/ganymede.jpg',
+    fallbackColorHex: 0x94a3b8,
+    curriculumGradeKo: '초등 5학년 심화 · 태양계에서 가장 큰 위성',
+    summaryKo: '태양계의 모든 위성 가운데 가장 크며, 심지어 행성인 수성보다도 지름이 더 큰 초대형 위성이에요.',
+    keyFactsKo: [
+      '지름이 약 5,268km로 수성(4,879km)보다 크고, 지구의 달보다 1.5배 이상 큽니다.',
+      '태양계 위성 중 유일하게 스스로 자기장을 만들어 내며, 어두운 고대 지형과 밝은 홈 지형이 어우러져 있어요.',
+      '갈릴레이 4대 위성 중 세 번째로 목성 주위를 공전합니다.'
+    ],
+    observePointKo: '어두운 갈회색 고대 평원과 밝은 회백색 줄무늬 지형이 뚜렷하게 대비되는 모습을 관찰해 보세요!'
+  },
+  {
+    id: 'callisto',
+    parentId: 'jupiter',
+    parentNameKo: '목성',
+    nameKo: '칼리스토',
+    nameEn: 'Callisto',
+    categoryKo: '목성 갈릴레이 위성 · 고대 크레이터 세계',
+    relativeDiameterEarth: 0.38,
+    orbitPeriodDays: 16.69,
+    orbitPeriodKo: '약 16.7일',
+    visualRadius: 0.074,
+    orbitRadius: 1.28,
+    orbitSpeed: 0.66,
+    orbitInclinationDeg: 0.9,
+    accentHex: '#94a3b8',
+    textureUrl: '/textures/planets/moons/callisto.jpg',
+    fallbackColorHex: 0x64748b,
+    curriculumGradeKo: '초등 5학년 심화 · 목성의 갈릴레이 위성',
+    summaryKo: '태양계에서 가장 오래되고 운석 구덩이가 빽빽하게 남아 있는 어두운 얼음·암석 위성이에요.',
+    keyFactsKo: [
+      '갈릴레이 4대 위성 중 목성에서 가장 멀리 떨어져 공전하며, 크기는 수성과 거의 같습니다.',
+      '약 40억 년 동안 지질 변화가 거의 없어 운석 충돌 때 파인 밝은 얼음 구덩이들이 별처럼 반짝여요.',
+      '목성의 방사선이 약한 곳에 있어 미래 우주 기지 후보지로도 연구되고 있습니다.'
+    ],
+    observePointKo: '어두운 밤하늘에 별을 뿌린 듯 하얗게 반짝이는 수많은 운석 구덩이를 찾아보세요!'
+  },
+  {
+    id: 'enceladus',
+    parentId: 'saturn',
+    parentNameKo: '토성',
+    nameKo: '엔셀라두스',
+    nameEn: 'Enceladus',
+    categoryKo: '토성의 얼음 위성 · 물기둥 간헐천',
+    relativeDiameterEarth: 0.04,
+    orbitPeriodDays: 1.37,
+    orbitPeriodKo: '약 1.4일',
+    visualRadius: 0.052,
+    orbitRadius: 1.02,
+    orbitSpeed: 1.52,
+    orbitInclinationDeg: 1.5,
+    accentHex: '#7dd3fc',
+    textureUrl: '/textures/planets/moons/enceladus.jpg',
+    fallbackColorHex: 0xf1f5f9,
+    curriculumGradeKo: '초등 5학년 심화 · 토성의 위성',
+    summaryKo: '눈처럼 하얀 얼음 표면에서 우주로 거대한 물기둥을 뿜어내 토성의 바깥 고리를 만드는 위성이에요.',
+    keyFactsKo: [
+      '표면이 깨끗한 얼음으로 덮여 있어 태양빛을 거의 100% 가까이 반사하는 태양계에서 가장 눈부신 위성이에요.',
+      '남극의 푸른 줄무늬(호랑이 줄무늬) 틈에서 지하 바다의 물과 얼음 알갱이가 우주 공간으로 분출됩니다.',
+      '이 얼음 알갱이들이 토성 주위에 퍼져 토성의 E 고리를 만들어 내요.'
+    ],
+    observePointKo: '눈부신 하얀 얼음 구체 표면의 푸른빛 균열 줄무늬를 확대해 관찰해 보세요!'
+  },
+  {
+    id: 'titan',
+    parentId: 'saturn',
+    parentNameKo: '토성',
+    nameKo: '타이탄',
+    nameEn: 'Titan',
+    categoryKo: '토성 최대 위성 · 두꺼운 대기층',
+    relativeDiameterEarth: 0.40,
+    orbitPeriodDays: 15.95,
+    orbitPeriodKo: '약 16일',
+    visualRadius: 0.084,
+    orbitRadius: 1.34,
+    orbitSpeed: 0.72,
+    orbitInclinationDeg: 1.2,
+    accentHex: '#f59e0b',
+    textureUrl: '/textures/planets/moons/titan.jpg',
+    fallbackColorHex: 0xd99b38,
+    curriculumGradeKo: '초등 5학년 심화 · 대기를 가진 위성',
+    summaryKo: '태양계 위성 중 유일하게 짙은 주황색 대기층과 구름, 액체 메테인 호수가 존재하는 신비로운 위성이에요.',
+    keyFactsKo: [
+      '가니메데 다음으로 태양계에서 두 번째로 큰 위성이며, 행성인 수성보다도 큽니다.',
+      '지구처럼 질소가 주성분인 두꺼운 대기를 가지고 있어 주황빛 안개가 표면을 감싸고 있어요.',
+      '너무 추워(-180℃) 물 대신 액체 메테인이 비로 내리고 강과 호수를 이룹니다.'
+    ],
+    observePointKo: '황금빛·주황빛의 매끄럽고 두꺼운 안개 대기가 위성 전체를 감싸는 모습을 살펴보세요!'
+  },
+  {
+    id: 'triton',
+    parentId: 'neptune',
+    parentNameKo: '해왕성',
+    nameKo: '트리톤',
+    nameEn: 'Triton',
+    categoryKo: '해왕성 최대 위성 · 거꾸로 도는 역행 위성',
+    relativeDiameterEarth: 0.21,
+    orbitPeriodDays: -5.88,
+    orbitPeriodKo: '약 5.9일 (역방향 공전!)',
+    visualRadius: 0.064,
+    orbitRadius: 0.62,
+    orbitSpeed: -1.18, // Negative = retrograde revolution!
+    orbitInclinationDeg: 18,
+    accentHex: '#f9a8d4',
+    textureUrl: '/textures/planets/moons/triton.jpg',
+    fallbackColorHex: 0xe7c6d4,
+    curriculumGradeKo: '초등 5학년 심화 · 해왕성의 역행 위성',
+    summaryKo: '해왕성의 자전 방향과 반대로 거꾸로 공전하며, 질소 얼음 화산이 뿜어져 나오는 차가운 분홍빛 위성이에요.',
+    keyFactsKo: [
+      '큰 위성 중 유일하게 행성의 자전과 반대 방향(역행)으로 돌아, 원래 바깥 우주에서 붙잡힌 천체로 추정돼요.',
+      '표면 온도가 약 -235℃로 매우 낮아 질소와 메테인이 하얀 분홍빛 얼음으로 얼어붙어 있습니다.',
+      '멜론 껍질처럼 울퉁불퉁한 지형(캔털루프 지형)과 검은 질소 얼음 분출 흔적이 특징이에요.'
+    ],
+    observePointKo: '공전 시뮬레이션을 켜고 트리톤이 다른 위성들과 반대 방향으로 도는 모습을 확인해 보세요!'
+  }
+];
+
+export const SOLAR_MOON_BY_ID: Record<SolarMoonId, SolarMoonInfo> = Object.fromEntries(
+  SOLAR_MOONS.map((m) => [m.id, m])
+) as Record<SolarMoonId, SolarMoonInfo>;
+
+export function getMoonsForPlanet(planetId: SolarBodyId): SolarMoonInfo[] {
+  return SOLAR_MOONS.filter((m) => m.parentId === planetId);
+}
+
 // ==================== KOREA NIGHT SKY CONSTELLATION CATALOG (37.5°N SEOUL) ====================
 
 export interface StarPoint {

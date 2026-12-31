@@ -24,6 +24,7 @@ import { DEFAULT_APP_SETTINGS, SettingsStore } from '../src/core/settingsStore.t
 import {
   equatorialToKoreaAltAz,
   getVisibleKoreaConstellations,
+  SOLAR_MOONS,
   SOLAR_SYSTEM_BODIES
 } from '../src/core/solarSystemData.ts';
 import { SoundManager } from '../src/core/soundManager.ts';
@@ -906,6 +907,24 @@ test('E8: Solar System 8 planets + textures + curriculum cards & Korea 37.5N tim
     const diskPath = `public${body.textureUrl}`;
     assert.equal(fs.existsSync(diskPath), true, `Missing Nano Banana planet texture: ${diskPath}`);
   }
+
+  // Famous 9 solar system moons + textures + retrograde Triton + orbital simulation commands
+  assert.equal(SOLAR_MOONS.length, 9);
+  for (const moon of SOLAR_MOONS) {
+    assert.ok(moon.keyFactsKo.length >= 3, `${moon.id} must have >=3 elementary facts`);
+    const diskPath = `public${moon.textureUrl}`;
+    assert.equal(fs.existsSync(diskPath), true, `Missing moon texture: ${diskPath}`);
+  }
+  const triton = SOLAR_MOONS.find((m) => m.id === 'triton')!;
+  assert.ok(triton.orbitSpeed < 0, 'Triton must revolve retrograde (negative angular speed)');
+
+  const astroSim = new AstronomyEngine();
+  astroSim.execute({ action: 'set_orbit_sim', playing: true, speed: 3 });
+  assert.equal(astroSim.getState().orbitSimPlaying, true);
+  assert.equal(astroSim.getState().orbitSimSpeed, 3);
+  astroSim.execute({ action: 'select_planet', planetId: 'jupiter' });
+  astroSim.execute({ action: 'select_moon', moonId: 'io' });
+  assert.equal(astroSim.getState().selectedMoonId, 'io');
 
   // Polaris must stay fixed near Seoul latitude (37.5°N) at any month & hour!
   for (const [m, h] of [

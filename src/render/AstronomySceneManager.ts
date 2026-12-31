@@ -11,12 +11,17 @@ import type { AppSettings } from '../core/settingsStore.ts';
 import {
   computeKoreaLstHours,
   equatorialToKoreaAltAz,
+  getMoonsForPlanet,
   getVisibleKoreaConstellations,
   KOREA_CONSTELLATIONS,
   SOLAR_BODY_BY_ID,
+  SOLAR_MOON_BY_ID,
+  SOLAR_MOONS,
   SOLAR_SYSTEM_BODIES,
   type SolarBodyId,
-  type SolarBodyInfo
+  type SolarBodyInfo,
+  type SolarMoonId,
+  type SolarMoonInfo
 } from '../core/solarSystemData.ts';
 import type { GraphicsQuality } from '../core/types.ts';
 
@@ -26,6 +31,7 @@ export interface AstroSceneCallbacks {
   onDragMoon: (moonAngle_deg: number) => void;
   onCameraChange: (yaw_deg: number, pitch_deg: number) => void;
   onSelectPlanet?: (planetId: SolarBodyId | null) => void;
+  onSelectMoon?: (moonId: SolarMoonId | null) => void;
 }
 
 const ORBIT_RADIUS = 2.35;
@@ -152,6 +158,17 @@ interface PlanetNode {
   orbitAngleRad: number;
 }
 
+interface MoonNode {
+  info: SolarMoonInfo;
+  orbitPlaneGroup: THREE.Group;
+  moonPivot: THREE.Group;
+  sphereMesh: THREE.Mesh;
+  hitboxMesh: THREE.Mesh;
+  orbitRing: THREE.Mesh;
+  labelSprite: THREE.Sprite;
+  orbitAngleRad: number;
+}
+
 export class AstronomySceneManager {
   private container: HTMLElement;
   private callbacks: AstroSceneCallbacks;
@@ -167,11 +184,18 @@ export class AstronomySceneManager {
   private koreaSkyGroup = new THREE.Group();
   private earthMoonGroup = new THREE.Group();
 
-  // Solar system 8 planets + Sun
+  // Solar system 8 planets + Sun + 9 famous moons + Live Orbital Revolution Simulation
   private planetNodes = new Map<SolarBodyId, PlanetNode>();
+  private moonNodes = new Map<SolarMoonId, MoonNode>();
   private solarSunPointLight!: THREE.PointLight;
   private solarAmbientLight!: THREE.AmbientLight;
   private activeZoomPlanetId: SolarBodyId | null = null;
+  private activeZoomMoonId: SolarMoonId | null = null;
+  private trackedWorldPrev = new THREE.Vector3();
+  private hasTrackedPrev = false;
+  private orbitSimPlaying = true;
+  private orbitSimSpeed = 1;
+  private simElapsedEarthDays = 0;
   private solarZoomLerpPos = new THREE.Vector3();
   private solarZoomLerpTarget = new THREE.Vector3();
   private isSolarCamTransitioning = false;
@@ -408,16 +432,6 @@ export class AstronomySceneManager {
         tiltGroup.add(ringMesh);
       }
 
-      // Earth mini orbiting moon visual in Solar System view
-      if (info.id === 'earth') {
-        const miniMoon = new THREE.Mesh(
-          new THREE.SphereGeometry(0.048, 20, 16),
-          new THREE.MeshStandardMaterial({ map: makeMoonTexture(), roughness: 0.9 })
-        );
-        miniMoon.position.set(0.38, 0.04, 0);
-        orbitPivot.add(miniMoon);
-      }
-
       // Generous invisible click hitbox so even Mercury & Mars are super easy to tap on tablets!
       const hitRadius = Math.max(info.visualRadius * 1.45, 0.34);
       const hitboxMesh = new THREE.Mesh(
@@ -444,6 +458,84 @@ export class AstronomySceneManager {
         tiltGroup,
         sphereMesh,
         hitboxMesh,
+        labelSprite,
+        orbitAngleRad: startRad
+      });
+    });
+
+    // Attach 9 Famous Moons orbiting their parent planets in 3D with Nano Banana / NASA textures!
+    SOLAR_MOONS.forEach((mInfo, idx) => {
+      const parentNode = this.planetNodes.get(mInfo.parentId);
+      if (!parentNode) return;
+
+      const orbitPlaneGroup = new THREE.Group();
+      orbitPlaneGroup.rotation.x = mInfo.orbitInclinationDeg * DEG;
+      orbitPlaneGroup.rotation.z = (mInfo.id === 'triton' ? 22 : (idx % 3) * 4) * DEG;
+      parentNode.orbitPivot.add(orbitPlaneGroup);
+
+      // Fine glowing orbital ring around parent planet
+      const ringGeo = new THREE.RingGeometry(mInfo.orbitRadius - 0.006, mInfo.orbitRadius + 0.006, 64);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: mInfo.accentHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.28
+      });
+      const orbitRing = new THREE.Mesh(ringGeo, ringMat);
+      orbitRing.rotation.x = -Math.PI / 2;
+      orbitPlaneGroup.add(orbitRing);
+
+      const startRad = (idx * 78 + 25) * DEG;
+      const moonPivot = new THREE.Group();
+      moonPivot.position.set(
+        Math.cos(startRad) * mInfo.orbitRadius,
+        0,
+        -Math.sin(startRad) * mInfo.orbitRadius
+      );
+      orbitPlaneGroup.add(moonPivot);
+
+      const mMat = new THREE.MeshStandardMaterial({
+        color: mInfo.fallbackColorHex,
+        roughness: mInfo.id === 'europa' || mInfo.id === 'enceladus' ? 0.35 : 0.84,
+        metalness: 0.03
+      });
+      texLoader.load(mInfo.textureUrl, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        mMat.map = tex;
+        mMat.color.setHex(0xffffff);
+        mMat.needsUpdate = true;
+      });
+
+      const sphereMesh = new THREE.Mesh(new THREE.SphereGeometry(mInfo.visualRadius, 48, 36), mMat);
+      if (mInfo.id === 'phobos') {
+        // Phobos has an iconic irregular potato-like silhouette!
+        sphereMesh.scale.set(1.22, 0.88, 0.94);
+      }
+      sphereMesh.userData.moonId = mInfo.id;
+      moonPivot.add(sphereMesh);
+
+      const hitR = Math.max(mInfo.visualRadius * 2.1, 0.14);
+      const hitboxMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(hitR, 12, 10),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitboxMesh.userData.moonId = mInfo.id;
+      moonPivot.add(hitboxMesh);
+
+      const labelSprite = makeRoundedLabelSprite(`🛰️ ${mInfo.nameKo}`, mInfo.accentHex, 'rgba(8, 20, 42, 0.90)', 30);
+      labelSprite.position.set(0, mInfo.visualRadius + 0.12, 0);
+      labelSprite.scale.set(0.46, 0.11, 1);
+      labelSprite.visible = false; // Shown cleanly when zoomed near its parent planet!
+      moonPivot.add(labelSprite);
+
+      this.moonNodes.set(mInfo.id, {
+        info: mInfo,
+        orbitPlaneGroup,
+        moonPivot,
+        sphereMesh,
+        hitboxMesh,
+        orbitRing,
         labelSprite,
         orbitAngleRad: startRad
       });
@@ -815,8 +907,32 @@ export class AstronomySceneManager {
     }
   }
 
+  getOrbitSimElapsedDays(): number {
+    return this.simElapsedEarthDays;
+  }
+
+  private getTrackedObjectWorldPos(out: THREE.Vector3): boolean {
+    if (this.activeZoomMoonId) {
+      const mNode = this.moonNodes.get(this.activeZoomMoonId);
+      if (mNode) {
+        mNode.moonPivot.getWorldPosition(out);
+        return true;
+      }
+    }
+    if (this.activeZoomPlanetId) {
+      const pNode = this.planetNodes.get(this.activeZoomPlanetId);
+      if (pNode) {
+        pNode.orbitPivot.getWorldPosition(out);
+        return true;
+      }
+    }
+    return false;
+  }
+
   focusPlanet(planetId: SolarBodyId | null): void {
     this.activeZoomPlanetId = planetId;
+    this.activeZoomMoonId = null;
+    this.hasTrackedPrev = false;
     if (!planetId) {
       this.solarZoomLerpTarget.set(0, 0, 0);
       this.solarZoomLerpPos.set(0, 6.2, 10.6);
@@ -825,10 +941,34 @@ export class AstronomySceneManager {
     }
     const node = this.planetNodes.get(planetId);
     if (!node) return;
-    const p = node.orbitPivot.position;
-    const dist = Math.max(node.info.visualRadius * (node.info.hasRing ? 4.4 : 3.4), 0.72);
+    const p = new THREE.Vector3();
+    node.orbitPivot.getWorldPosition(p);
+    const hasMoons = getMoonsForPlanet(planetId).length > 0;
+    const dist = Math.max(node.info.visualRadius * (node.info.hasRing ? 4.8 : hasMoons ? 4.5 : 3.4), 0.88);
     this.solarZoomLerpTarget.copy(p);
-    this.solarZoomLerpPos.set(p.x + dist * 0.62, p.y + dist * 0.42, p.z + dist * 0.88);
+    this.solarZoomLerpPos.set(p.x + dist * 0.62, p.y + dist * 0.44, p.z + dist * 0.92);
+    this.trackedWorldPrev.copy(p);
+    this.hasTrackedPrev = true;
+    this.isSolarCamTransitioning = true;
+  }
+
+  focusMoon(moonId: SolarMoonId | null): void {
+    this.activeZoomMoonId = moonId;
+    this.hasTrackedPrev = false;
+    if (!moonId) {
+      if (this.activeZoomPlanetId) this.focusPlanet(this.activeZoomPlanetId);
+      return;
+    }
+    const mNode = this.moonNodes.get(moonId);
+    if (!mNode) return;
+    this.activeZoomPlanetId = mNode.info.parentId;
+    const wp = new THREE.Vector3();
+    mNode.moonPivot.getWorldPosition(wp);
+    const dist = Math.max(mNode.info.visualRadius * 4.4, 0.32);
+    this.solarZoomLerpTarget.copy(wp);
+    this.solarZoomLerpPos.set(wp.x + dist * 0.62, wp.y + dist * 0.36, wp.z + dist * 0.88);
+    this.trackedWorldPrev.copy(wp);
+    this.hasTrackedPrev = true;
     this.isSolarCamTransitioning = true;
   }
 
@@ -882,13 +1022,20 @@ export class AstronomySceneManager {
   syncState(state: AstronomyState): void {
     const prevMode = this.latestState?.astroViewMode;
     const prevPlanet = this.latestState?.selectedPlanetId;
+    const prevMoon = this.latestState?.selectedMoonId;
     const prevAz = this.latestState?.koreaLookAzimuth_deg;
     this.latestState = state;
+    this.orbitSimPlaying = state.orbitSimPlaying;
+    this.orbitSimSpeed = state.orbitSimSpeed;
 
     this.applyActiveViewMode(state.astroViewMode, prevMode !== state.astroViewMode);
 
-    if (state.astroViewMode === 'solar_system' && state.selectedPlanetId !== prevPlanet) {
-      this.focusPlanet(state.selectedPlanetId);
+    if (state.astroViewMode === 'solar_system') {
+      if (state.selectedMoonId !== prevMoon && state.selectedMoonId) {
+        this.focusMoon(state.selectedMoonId);
+      } else if (state.selectedPlanetId !== prevPlanet || (prevMoon && !state.selectedMoonId)) {
+        this.focusPlanet(state.selectedPlanetId);
+      }
     }
 
     if (state.astroViewMode === 'korea_sky') {
@@ -1006,12 +1153,32 @@ export class AstronomySceneManager {
         return;
       }
 
-      // Click-to-Zoom Planet inspection in Solar System mode!
+      // Click-to-Zoom Planet OR Moon inspection in Solar System mode!
       if (this.currentViewMode === 'solar_system') {
         const moveDist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
         if (moveDist < 8) {
           this.updatePointer(e);
           this.raycaster.setFromCamera(this.pointer, this.camera);
+
+          // Check moons first when zoomed into a planet so clicking an orbiting moon is effortless!
+          if (this.activeZoomPlanetId) {
+            const moonTargets: THREE.Object3D[] = [];
+            for (const mn of this.moonNodes.values()) {
+              if (mn.info.parentId === this.activeZoomPlanetId) {
+                moonTargets.push(mn.sphereMesh, mn.hitboxMesh);
+              }
+            }
+            const mHits = this.raycaster.intersectObjects(moonTargets, false);
+            if (mHits.length > 0) {
+              const mid = mHits[0].object.userData.moonId as SolarMoonId | undefined;
+              if (mid) {
+                this.focusMoon(mid);
+                this.callbacks.onSelectMoon?.(mid);
+                return;
+              }
+            }
+          }
+
           const hitTargets: THREE.Object3D[] = [];
           for (const node of this.planetNodes.values()) {
             hitTargets.push(node.sphereMesh, node.hitboxMesh);
@@ -1040,20 +1207,56 @@ export class AstronomySceneManager {
     const dt = Math.min(0.05, this.timer.getDelta());
 
     if (this.currentViewMode === 'solar_system') {
-      // Gently spin every planet on its own axis; orbit slowly when viewing whole solar system!
-      const orbitFactor = this.activeZoomPlanetId ? 0.0 : 0.22;
+      const simFactor = this.orbitSimPlaying ? this.orbitSimSpeed : 0;
+
+      // 1. Advance planets along their orbits + spin on their axes
       for (const node of this.planetNodes.values()) {
-        node.sphereMesh.rotation.y += node.info.rotationSpeed * dt * 0.55;
-        if (node.info.orbitRadius > 0 && orbitFactor > 0) {
-          node.orbitAngleRad += node.info.orbitSpeed * dt * orbitFactor;
+        node.sphereMesh.rotation.y += node.info.rotationSpeed * dt * (this.orbitSimPlaying ? 0.55 * Math.min(3, this.orbitSimSpeed) : 0.25);
+        if (node.info.orbitRadius > 0 && simFactor > 0) {
+          const dAng = node.info.orbitSpeed * dt * 0.42 * simFactor;
+          node.orbitAngleRad += dAng;
+          if (node.info.id === 'earth') {
+            this.simElapsedEarthDays += (dAng / (Math.PI * 2)) * 365.25;
+          }
           node.orbitPivot.position.set(
             Math.cos(node.orbitAngleRad) * node.info.orbitRadius,
             0,
             -Math.sin(node.orbitAngleRad) * node.info.orbitRadius
           );
         }
-        // Hide floating label on the zoomed-in planet so surface inspection is spotless!
-        node.labelSprite.visible = node.info.id !== this.activeZoomPlanetId;
+        node.labelSprite.visible = node.info.id !== this.activeZoomPlanetId && !this.activeZoomMoonId;
+      }
+
+      // 2. Advance all 9 famous moons around their parent planets (including Triton's retrograde orbit!)
+      for (const mNode of this.moonNodes.values()) {
+        mNode.sphereMesh.rotation.y += 0.45 * dt;
+        if (simFactor > 0) {
+          mNode.orbitAngleRad += mNode.info.orbitSpeed * dt * 0.65 * simFactor;
+          mNode.moonPivot.position.set(
+            Math.cos(mNode.orbitAngleRad) * mNode.info.orbitRadius,
+            0,
+            -Math.sin(mNode.orbitAngleRad) * mNode.info.orbitRadius
+          );
+        }
+        const isParentFocused = this.activeZoomPlanetId === mNode.info.parentId;
+        mNode.labelSprite.visible = isParentFocused && this.activeZoomMoonId !== mNode.info.id;
+        (mNode.orbitRing.material as THREE.MeshBasicMaterial).opacity = isParentFocused ? 0.62 : 0.16;
+      }
+
+      // 3. Smooth cinema camera tracking: keeps camera locked smoothly on moving planet/moon during orbital simulation!
+      const curTracked = new THREE.Vector3();
+      if (this.getTrackedObjectWorldPos(curTracked)) {
+        if (this.hasTrackedPrev) {
+          const delta = curTracked.clone().sub(this.trackedWorldPrev);
+          if (delta.lengthSq() > 1e-10) {
+            this.camera.position.add(delta);
+            this.controls.target.add(delta);
+            this.solarZoomLerpPos.add(delta);
+            this.solarZoomLerpTarget.add(delta);
+          }
+        }
+        this.trackedWorldPrev.copy(curTracked);
+        this.hasTrackedPrev = true;
       }
 
       if (this.isSolarCamTransitioning) {
@@ -1163,7 +1366,8 @@ function drawWrappedText(
  */
 export function drawUnifiedObservatoryCanvas(
   canvas: HTMLCanvasElement | null,
-  state: AstronomyState
+  state: AstronomyState,
+  elapsedEarthDays = 0
 ): AstronomyMetrics {
   const m = computeAstronomyMetrics(state);
   if (!canvas) return m;
@@ -1199,11 +1403,36 @@ export function drawUnifiedObservatoryCanvas(
     const p2W = Math.round((cssW - pad * 2 - gap * 2) * 0.26);
     const p3W = cssW - pad * 2 - gap * 2 - p1W - p2W;
 
+    const selMoon = state.selectedMoonId ? SOLAR_MOON_BY_ID[state.selectedMoonId] : null;
     const selBody = state.selectedPlanetId ? SOLAR_BODY_BY_ID[state.selectedPlanetId] : null;
 
-    // Zone 1: Elementary Curriculum Planet Inspector Card
-    drawCanvasPanel(ctx, pad, pad, p1W, innerH, selBody ? selBody.accentHex : '#38bdf8');
-    if (selBody) {
+    // Zone 1: Elementary Curriculum Planet OR Moon Inspector Card
+    drawCanvasPanel(ctx, pad, pad, p1W, innerH, selMoon ? selMoon.accentHex : selBody ? selBody.accentHex : '#38bdf8');
+    if (selMoon) {
+      ctx.fillStyle = selMoon.accentHex;
+      ctx.font = `700 20px ${ROUNDED_FONT}`;
+      ctx.fillText(`🛰️ ${selMoon.parentNameKo}의 위성 · ${selMoon.nameKo} (${selMoon.nameEn})`, pad + 16, pad + 30);
+
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = `700 13px ${BODY_FONT}`;
+      ctx.fillText(
+        `${selMoon.curriculumGradeKo}  |  공전 주기 ${selMoon.orbitPeriodKo}  |  지구 지름의 ${selMoon.relativeDiameterEarth}배`,
+        pad + 16,
+        pad + 52
+      );
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `700 15px ${BODY_FONT}`;
+      drawWrappedText(ctx, selMoon.summaryKo, pad + 16, pad + 76, p1W - 32, 21, 2);
+
+      ctx.fillStyle = '#fde68a';
+      ctx.font = `700 14px ${BODY_FONT}`;
+      drawWrappedText(ctx, `★ 핵심: ${selMoon.keyFactsKo[0]}`, pad + 16, pad + 124, p1W - 32, 19, 2);
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = `700 14px ${ROUNDED_FONT}`;
+      drawWrappedText(ctx, `🔎 관찰 포인트: ${selMoon.observePointKo}`, pad + 16, pad + 166, p1W - 32, 18, 1);
+    } else if (selBody) {
       ctx.fillStyle = selBody.accentHex;
       ctx.font = `700 20px ${ROUNDED_FONT}`;
       ctx.fillText(`🪐 ${selBody.nameKo} (${selBody.nameEn}) · ${selBody.categoryKo}`, pad + 16, pad + 30);
@@ -1230,13 +1459,13 @@ export function drawUnifiedObservatoryCanvas(
     } else {
       ctx.fillStyle = '#fde047';
       ctx.font = `700 21px ${ROUNDED_FONT}`;
-      ctx.fillText('🪐 태양계 8행성 3D 탐험 · 행성을 클릭해 확대해 보세요!', pad + 16, pad + 32);
+      ctx.fillText('🪐 태양계 8행성 · 유명 위성 9종 공전 시뮬레이션', pad + 16, pad + 32);
 
       ctx.fillStyle = '#e2e8f0';
       ctx.font = `700 15px ${BODY_FONT}`;
       drawWrappedText(
         ctx,
-        '3D 우주 화면의 행성(수성·금성·지구·화성·목성·토성·천왕성·해왕성)이나 위 행성 버튼을 누르면 바로 확대되어 표면 무늬와 초등 5학년 교육과정 핵심 내용을 배울 수 있어요!',
+        '행성이나 위성(달·포보스·이오·유로파·가니메데·칼리스토·타이탄·엔셀라두스·트리톤)을 클릭하면 실시간 공전하는 모습을 따라가며 확대 관찰할 수 있어요!',
         pad + 16,
         pad + 64,
         p1W - 32,
@@ -1246,57 +1475,90 @@ export function drawUnifiedObservatoryCanvas(
 
       ctx.fillStyle = '#67e8f9';
       ctx.font = `700 15px ${ROUNDED_FONT}`;
-      ctx.fillText('태양에서 가까운 순서: 수성 → 금성 → 지구 → 화성 → 목성 → 토성 → 천왕성 → 해왕성', pad + 16, pad + 156);
+      ctx.fillText(
+        `공전 시뮬레이션: ${state.orbitSimPlaying ? `▶ 재생 중 (${state.orbitSimSpeed}×)` : '⏸ 일시정지'}  ·  지구 공전 경과 +${Math.round(elapsedEarthDays)}일`,
+        pad + 16,
+        pad + 156
+      );
     }
 
-    // Zone 2: Visual Earth Size Comparison Scale
+    // Zone 2: Visual Size Comparison Scale (Moon vs Earth's Moon OR Planet vs Earth)
     const x2 = pad + p1W + gap;
     drawCanvasPanel(ctx, x2, pad, p2W, innerH, '#60a5fa');
-    ctx.fillStyle = '#7dd3fc';
-    ctx.font = `700 17px ${ROUNDED_FONT}`;
-    ctx.fillText('📏 지구와 크기 비교', x2 + 14, pad + 28);
-
-    const compareBody = selBody ?? SOLAR_BODY_BY_ID.jupiter;
-    const ratio = compareBody.relativeDiameterEarth;
     const cy = pad + innerH * 0.56;
     const maxR = Math.min(44, innerH * 0.25);
-    const earthR = ratio >= 1 ? Math.max(8, maxR / Math.sqrt(Math.min(ratio, 18))) : maxR * 0.72;
-    const targetR = ratio >= 1 ? maxR : Math.max(10, earthR * ratio);
 
-    // Earth circle
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(x2 + p2W * 0.28, cy, earthR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.font = `700 14px ${ROUNDED_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('지구 (1배)', x2 + p2W * 0.28, pad + innerH - 16);
+    if (selMoon) {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `700 17px ${ROUNDED_FONT}`;
+      ctx.fillText('📏 지구의 달과 크기 비교', x2 + 14, pad + 28);
+      const vsMoon = selMoon.relativeDiameterEarth / 0.27;
+      const moonRefR = vsMoon >= 1 ? Math.max(14, maxR / Math.sqrt(Math.min(vsMoon, 4))) : maxR * 0.72;
+      const targetR = vsMoon >= 1 ? maxR : Math.max(8, moonRefR * Math.sqrt(Math.max(vsMoon, 0.05)));
 
-    // Target planet circle
-    ctx.fillStyle = compareBody.accentHex;
-    ctx.beginPath();
-    ctx.arc(x2 + p2W * 0.72, cy, targetR, 0, Math.PI * 2);
-    ctx.fill();
-    if (compareBody.hasRing) {
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
-      ctx.ellipse(x2 + p2W * 0.72, cy, targetR * 1.55, targetR * 0.42, -0.25, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(`${compareBody.nameKo} (${ratio}배)`, x2 + p2W * 0.72, pad + innerH - 16);
-    ctx.textAlign = 'left';
+      ctx.arc(x2 + p2W * 0.28, cy, moonRefR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = `700 14px ${ROUNDED_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('지구의 달 (1배)', x2 + p2W * 0.28, pad + innerH - 16);
 
-    // Zone 3: Distance from Sun Relative Order Strip
+      ctx.fillStyle = selMoon.accentHex;
+      ctx.beginPath();
+      ctx.arc(x2 + p2W * 0.72, cy, targetR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${selMoon.nameKo} (${vsMoon < 0.05 ? '약 0.01' : vsMoon.toFixed(2)}배)`, x2 + p2W * 0.72, pad + innerH - 16);
+      ctx.textAlign = 'left';
+    } else {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `700 17px ${ROUNDED_FONT}`;
+      ctx.fillText('📏 지구와 크기 비교', x2 + 14, pad + 28);
+
+      const compareBody = selBody ?? SOLAR_BODY_BY_ID.jupiter;
+      const ratio = compareBody.relativeDiameterEarth;
+      const earthR = ratio >= 1 ? Math.max(8, maxR / Math.sqrt(Math.min(ratio, 18))) : maxR * 0.72;
+      const targetR = ratio >= 1 ? maxR : Math.max(10, earthR * ratio);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(x2 + p2W * 0.28, cy, earthR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = `700 14px ${ROUNDED_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('지구 (1배)', x2 + p2W * 0.28, pad + innerH - 16);
+
+      ctx.fillStyle = compareBody.accentHex;
+      ctx.beginPath();
+      ctx.arc(x2 + p2W * 0.72, cy, targetR, 0, Math.PI * 2);
+      ctx.fill();
+      if (compareBody.hasRing) {
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(x2 + p2W * 0.72, cy, targetR * 1.55, targetR * 0.42, -0.25, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${compareBody.nameKo} (${ratio}배)`, x2 + p2W * 0.72, pad + innerH - 16);
+      ctx.textAlign = 'left';
+    }
+
+    // Zone 3: Distance from Sun + Live Orbit Days / Parent Moons Strip
     const x3 = x2 + p2W + gap;
     drawCanvasPanel(ctx, x3, pad, p3W, innerH, '#f59e0b');
     ctx.fillStyle = '#fcd34d';
     ctx.font = `700 17px ${ROUNDED_FONT}`;
-    ctx.fillText('☀️ 태양으로부터의 거리', x3 + 14, pad + 28);
+    ctx.fillText(
+      `🔄 공전 시뮬레이션 (${state.orbitSimPlaying ? `${state.orbitSimSpeed}×` : '정지'})`,
+      x3 + 14,
+      pad + 28
+    );
 
-    const lineY = pad + innerH * 0.56;
+    const lineY = pad + innerH * 0.54;
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1304,9 +1566,10 @@ export function drawUnifiedObservatoryCanvas(
     ctx.lineTo(x3 + p3W - 22, lineY);
     ctx.stroke();
 
+    const activePlanetForBar = selMoon?.parentId ?? state.selectedPlanetId;
     SOLAR_SYSTEM_BODIES.forEach((b, i) => {
       const px = x3 + 22 + (i / (SOLAR_SYSTEM_BODIES.length - 1)) * (p3W - 44);
-      const isSel = b.id === state.selectedPlanetId;
+      const isSel = b.id === activePlanetForBar;
       const rad = b.id === 'sun' ? 11 : Math.max(5, Math.min(9, b.visualRadius * 24));
       ctx.fillStyle = b.accentHex;
       ctx.beginPath();
@@ -1326,9 +1589,9 @@ export function drawUnifiedObservatoryCanvas(
     ctx.fillStyle = '#bae6fd';
     ctx.font = `700 13px ${BODY_FONT}`;
     ctx.fillText(
-      selBody && selBody.distanceAU > 0
-        ? `지구~태양 거리의 약 ${selBody.distanceAU}배`
-        : '수·금·지·화(안쪽 암석) / 목·토·천·해(바깥쪽 가스)',
+      selMoon
+        ? `${selMoon.parentNameKo} 주위 공전: ${selMoon.orbitPeriodKo}`
+        : `지구 공전 경과: +${Math.round(elapsedEarthDays)}일${selBody && selBody.distanceAU > 0 ? ` · 거리 ${selBody.distanceAU}AU` : ''}`,
       x3 + 14,
       pad + innerH - 14
     );

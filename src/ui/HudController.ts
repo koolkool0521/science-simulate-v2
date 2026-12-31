@@ -26,7 +26,12 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type LightingPreset } from '../
 import { soundManager } from '../core/soundManager.ts';
 import type { ApparatusType, Command, GraphicsQuality, LabMode, LabObject, RoomId, RoomState } from '../core/types.ts';
 import { drawUnifiedObservatoryCanvas } from '../render/AstronomySceneManager.ts';
-import { SOLAR_SYSTEM_BODIES, type SolarBodyId } from '../core/solarSystemData.ts';
+import {
+  getMoonsForPlanet,
+  SOLAR_SYSTEM_BODIES,
+  type SolarBodyId,
+  type SolarMoonId
+} from '../core/solarSystemData.ts';
 import type {
   AssetDomain,
   AssetReadinessStatus,
@@ -107,6 +112,7 @@ export interface HudCallbacks {
   onTogglePause?: () => void;
   onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onResetSettings?: () => void;
+  getAstroOrbitSimDays?: () => number;
   anatomyActions?: LivingAnatomyUiActions;
   manifestActions?: ManifestUiActions;
 }
@@ -481,7 +487,7 @@ export class HudController {
       );
       this.renderAstroTelemetry(stateC);
       const unifiedCv = this.root.querySelector('#astro-unified-canvas') as HTMLCanvasElement | null;
-      drawUnifiedObservatoryCanvas(unifiedCv, stateC);
+      drawUnifiedObservatoryCanvas(unifiedCv, stateC, this.callbacks.getAstroOrbitSimDays?.() ?? 0);
     } else if (tab === 'B') {
       renderEarthLeftPanel(
         this.root.querySelector('#left-panel')!,
@@ -775,16 +781,49 @@ export class HudController {
       const mDisplay = Math.round((stateC.koreaHour_kst % 1) * 60);
       const sliderHrVal = stateC.koreaHour_kst < 12 ? stateC.koreaHour_kst + 24 : stateC.koreaHour_kst;
 
+      const activePlanetMoons = stateC.selectedPlanetId ? getMoonsForPlanet(stateC.selectedPlanetId) : [];
+      const simSpeeds = [0.5, 1, 3, 8];
+
       const bottomControlsHtml =
         vm === 'solar_system'
           ? `
-            ${SOLAR_SYSTEM_BODIES.map(
-              (b) =>
-                `<button class="astro-pill-btn ${stateC.selectedPlanetId === b.id ? 'active' : ''}" data-hud-planet="${b.id}">${b.id === 'sun' ? '☀️ ' : ''}${b.nameKo}</button>`
-            ).join('')}
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:100%">
+              <button class="astro-pill-btn ${stateC.orbitSimPlaying ? 'active' : ''}" id="hud-orbit-play-toggle" style="border-color:#4ade80">
+                ${stateC.orbitSimPlaying ? '⏸️ 공전 정지' : '▶️ 공전 시작'}
+              </button>
+              ${simSpeeds
+                .map(
+                  (sp) =>
+                    `<button class="astro-pill-btn ${Math.abs(stateC.orbitSimSpeed - sp) < 0.05 ? 'active' : ''}" data-hud-orbit-spd="${sp}" style="min-height:36px;padding:3px 10px;font-size:13px">${sp}×</button>`
+                )
+                .join('')}
+              <span style="opacity:0.45">|</span>
+              ${SOLAR_SYSTEM_BODIES.map(
+                (b) =>
+                  `<button class="astro-pill-btn ${stateC.selectedPlanetId === b.id && !stateC.selectedMoonId ? 'active' : ''}" data-hud-planet="${b.id}">${b.id === 'sun' ? '☀️ ' : ''}${b.nameKo}</button>`
+              ).join('')}
+              ${
+                stateC.selectedPlanetId || stateC.selectedMoonId
+                  ? '<button class="astro-pill-btn" id="hud-planet-reset" style="border-color:#38bdf8;color:#7dd3fc">🔙 태양계 전체</button>'
+                  : ''
+              }
+            </div>
             ${
-              stateC.selectedPlanetId
-                ? '<button class="astro-pill-btn" id="hud-planet-reset" style="border-color:#38bdf8;color:#7dd3fc">🔙 태양계 전체</button>'
+              activePlanetMoons.length > 0
+                ? `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:100%;padding-top:4px;border-top:1px solid rgba(125,211,252,0.22)">
+                    <span style="color:#7dd3fc;font-size:14px">🛰️ 유명 위성 확대:</span>
+                    ${activePlanetMoons
+                      .map(
+                        (mn) =>
+                          `<button class="astro-pill-btn ${stateC.selectedMoonId === mn.id ? 'active' : ''}" data-hud-moon="${mn.id}" style="min-height:36px;padding:4px 12px;font-size:14px;border-color:${mn.accentHex}">🌙 ${mn.nameKo}</button>`
+                      )
+                      .join('')}
+                    ${
+                      stateC.selectedMoonId
+                        ? `<button class="astro-pill-btn" id="hud-moon-back-planet" style="min-height:36px;padding:4px 12px;font-size:13px;border-color:#fde047;color:#fde68a">↩️ 행성으로 돌아가기</button>`
+                        : ''
+                    }
+                  </div>`
                 : ''
             }
           `
@@ -850,12 +889,34 @@ export class HudController {
           this.callbacks.onAstroCommand({ action: 'set_astro_view', viewMode: nextMode });
         });
       });
+      advSlot.querySelector('#hud-orbit-play-toggle')?.addEventListener('click', () => {
+        soundManager.play('click');
+        this.callbacks.onAstroCommand({ action: 'set_orbit_sim', playing: !stateC.orbitSimPlaying });
+      });
+      advSlot.querySelectorAll('[data-hud-orbit-spd]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const sp = Number(b.getAttribute('data-hud-orbit-spd'));
+          soundManager.play('click');
+          this.callbacks.onAstroCommand({ action: 'set_orbit_sim', playing: true, speed: sp });
+        });
+      });
       advSlot.querySelectorAll('[data-hud-planet]').forEach((b) => {
         b.addEventListener('click', () => {
           const pid = b.getAttribute('data-hud-planet') as SolarBodyId;
           soundManager.play('zoom');
           this.callbacks.onAstroCommand({ action: 'select_planet', planetId: pid });
         });
+      });
+      advSlot.querySelectorAll('[data-hud-moon]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const mid = b.getAttribute('data-hud-moon') as SolarMoonId;
+          soundManager.play('zoom');
+          this.callbacks.onAstroCommand({ action: 'select_moon', moonId: mid });
+        });
+      });
+      advSlot.querySelector('#hud-moon-back-planet')?.addEventListener('click', () => {
+        soundManager.play('click');
+        this.callbacks.onAstroCommand({ action: 'select_moon', moonId: null });
       });
       advSlot.querySelector('#hud-planet-reset')?.addEventListener('click', () => {
         soundManager.play('click');
