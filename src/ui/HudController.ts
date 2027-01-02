@@ -9,6 +9,7 @@ import type { AstroCommand, AstronomyState } from '../core/astronomy.ts';
 import { getTasksForRoom, ROOM_META, toStudentTaskView } from '../core/catalog.ts';
 import {
   CHEMICAL_RULES,
+  describeDissolutionAndMixtureState,
   EXTRA_INQUIRY_CARDS,
   formatSpeciesAmountForStudent,
   isLiquidSpecies,
@@ -220,6 +221,7 @@ export class HudController {
   private astroLeftDrawerOpen = false;
   private astroRightDrawerOpen = false;
   private toastTimer: number | null = null;
+  private centerWarningPopup: { titleKo: string; messageKo: string; severity: 'warning' | 'blocked' | 'info' } | null = null;
   private session: ActiveSessionContext = { role: 'guest' };
   private studentRecord: StudentSessionRecord | null = null;
   private disambiguation: DisambiguationOption[] | null = null;
@@ -352,6 +354,11 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
+    if (this.centerWarningPopup) {
+      this.centerWarningPopup = null;
+      this.renderCenterWarningPopup();
+      return true;
+    }
     if (this.mobileFullscreen) {
       this.setMobileFullscreen(false);
       return true;
@@ -400,6 +407,52 @@ export class HudController {
     if (this.pauseMenuOpen) {
       this.renderPauseSettingsModal();
     }
+  }
+
+  showCenterWarningPopup(
+    titleKo: string,
+    messageKo: string,
+    severity: 'warning' | 'blocked' | 'info' = 'warning'
+  ): void {
+    this.centerWarningPopup = { titleKo, messageKo, severity };
+    if (severity === 'blocked') {
+      soundManager.play('warning');
+    } else if (severity === 'warning') {
+      soundManager.play('warning');
+    } else {
+      soundManager.play('click');
+    }
+    this.renderCenterWarningPopup();
+  }
+
+  private renderCenterWarningPopup(): void {
+    const slot = this.root.querySelector('#center-warn-modal-root');
+    if (!slot) return;
+    if (!this.centerWarningPopup) {
+      slot.innerHTML = '';
+      return;
+    }
+    const p = this.centerWarningPopup;
+    slot.innerHTML = `
+      <div class="center-warn-backdrop" id="center-warn-backdrop" role="alertdialog" aria-modal="true" aria-label="${p.titleKo}">
+        <div class="center-warn-card ${p.severity}">
+          <div class="center-warn-title">${p.titleKo}</div>
+          <div class="center-warn-body">${p.messageKo}</div>
+          <button type="button" class="btn lg ${p.severity === 'blocked' ? 'danger' : 'primary'}" id="btn-center-warn-ok" style="width:100%">
+            ✓ 확인했어요
+          </button>
+        </div>
+      </div>
+    `;
+    const dismiss = () => {
+      this.centerWarningPopup = null;
+      soundManager.play('click');
+      this.renderCenterWarningPopup();
+    };
+    slot.querySelector('#btn-center-warn-ok')?.addEventListener('click', dismiss);
+    slot.querySelector('#center-warn-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) dismiss();
+    });
   }
 
   showToast(messageKo: string): void {
@@ -471,6 +524,7 @@ export class HudController {
         <div id="portal-modal-root"></div>
         <div id="pause-modal-root"></div>
         <div id="microscope-modal-root"></div>
+        <div id="center-warn-modal-root"></div>
         <div id="toast-root"></div>
       </div>
     `;
@@ -1600,12 +1654,27 @@ export class HudController {
       );
       if (['beaker', 'cup', 'evaporating_dish'].includes(selEngine.type)) {
         const vol = getContentsMass_g(selEngine);
+        const diss = describeDissolutionAndMixtureState(selEngine.contents, selEngine.temp_K);
         subText = `${vol.toFixed(0)} mL · ${tempC}℃`;
+        const hasFunnel = state.objects.some((o) => o.type === 'funnel');
+        const dissBanner =
+          diss.kind !== 'empty' && diss.kind !== 'pure_liquid'
+            ? `<div class="ofm-diss-badge" style="width:100%">${diss.badgeKo}</div>`
+            : '';
         actionsHtml = `
+          ${dissBanner}
           <button type="button" class="ofm-btn" data-ofm-add="H2O">💧 물 +20mL</button>
+          <button type="button" class="ofm-btn" data-ofm-add-solid="NaCl">🧂 소금 +5g</button>
+          <button type="button" class="ofm-btn" data-ofm-add-solid="C12H22O11">🍬 설탕 +10g</button>
+          <button type="button" class="ofm-btn" data-ofm-add-solid="SiO2">🏖️ 모래 +5g</button>
           <button type="button" class="ofm-btn" data-ofm-add="RED_CABBAGE_IND">🟣 지시약</button>
           <button type="button" class="ofm-btn" data-ofm-add="VINEGAR_SIM">🍋 식초</button>
           <button type="button" class="ofm-btn" data-ofm-add="SOAP_SIM">🧼 비눗물</button>
+          ${
+            hasFunnel && diss.kind === 'heterogeneous_mixture'
+              ? `<button type="button" class="ofm-btn primary" id="ofm-btn-filter-now">⏳ 거름 깔때기로 분리!</button>`
+              : ''
+          }
           ${
             vessels.length > 0 && vol > 0.1
               ? `<span class="ofm-react-pair">
@@ -1760,6 +1829,20 @@ export class HudController {
           const amt = sp === 'RED_CABBAGE_IND' ? 5 : 20;
           this.callbacks.onCommand({ action: 'add_species', source: 'ui', id: selEngine.id, speciesId: sp, amount: amt, unit: 'mL' });
         });
+      });
+      slot.querySelectorAll('[data-ofm-add-solid]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const sp = b.getAttribute('data-ofm-add-solid')!;
+          const amt = sp === 'C12H22O11' ? 10 : 5;
+          this.callbacks.onCommand({ action: 'add_species', source: 'ui', id: selEngine.id, speciesId: sp, amount: amt, unit: 'g' });
+        });
+      });
+      slot.querySelector('#ofm-btn-filter-now')?.addEventListener('click', () => {
+        const funnel = state.objects.find((o) => o.type === 'funnel');
+        const dish = state.objects.find((o) => o.type === 'evaporating_dish') ?? state.objects.find((o) => o.type === 'beaker' && o.id !== selEngine.id);
+        if (funnel && dish) {
+          this.callbacks.onCommand({ action: 'filter', source: 'ui', id: funnel.id, from: selEngine.id, to: dish.id });
+        }
       });
       slot.querySelector('#ofm-btn-pour')?.addEventListener('click', () => {
         const to = (slot.querySelector('#ofm-pour-target') as HTMLSelectElement | null)?.value;

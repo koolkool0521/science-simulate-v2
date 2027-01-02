@@ -50,7 +50,7 @@ export interface SceneInteractionCallbacks {
   onManifestStateChanged?: () => void;
   onContainerSpilled?: (id: string, labelKo: string, volume_mL: number) => void;
   onBenchPhysicsChanged?: (tippedCount: number, puddleCount: number, alertKo?: string) => void;
-  onFireHazard?: (code: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE', messageKo: string) => void;
+  onFireHazard?: (code: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE' | 'HAZARD_DRY_BOIL_SHOCK', messageKo: string) => void;
   onEngineThermalSync?: (id: string, nextTempC: number, evaporated_g: number) => void;
   onWindPushCart?: (cartId: string, deltaPos_m: number, accel_m_s2: number, windSpeed_m_s: number) => void;
 }
@@ -962,7 +962,18 @@ export class LabSceneManager {
   setSelectedManifestLiquid(fraction: number, colorHex: number): void {
     if (!this.selectedManifestId) return;
     const inst = this.manifestInstances.get(this.selectedManifestId);
-    inst?.proceduralCtrl?.setLiquid?.(fraction, colorHex);
+    if (!inst) return;
+    const prev = this.manifestLiquidState.get(this.selectedManifestId);
+    const wasEmpty = !prev || prev.fraction <= 0.02;
+    if (wasEmpty && fraction > 0.05) {
+      // Real Borosilicate Thermal Shock Check: pouring cold 25°C water into >= 185°C dry hot glass!
+      if (this.toolInteractions.checkColdLiquidThermalShock(inst, 25)) {
+        this.manifestLiquidState.set(this.selectedManifestId, { fraction: 0, colorHex });
+        this.syncAllPhysicsBodies();
+        return;
+      }
+    }
+    inst.proceduralCtrl?.setLiquid?.(fraction, colorHex);
     this.manifestLiquidState.set(this.selectedManifestId, { fraction, colorHex });
     this.syncAllPhysicsBodies();
   }

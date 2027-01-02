@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
+  evaluateGlassThermalShock,
   getMaterialProfileForAsset,
   type MaterialThermalProfile,
   stepMaterialThermodynamics
@@ -39,7 +40,9 @@ export interface ThermalObjectState {
   isMelting: boolean;
   isBurning: boolean;
   isCharred: boolean;
+  isShattered: boolean;
   dryBoilWarned: boolean;
+  overheatWarned: boolean;
   meltWarned: boolean;
   mountedOnTripodId: string | null;
   mountedOnHotplateId: string | null;
@@ -49,6 +52,7 @@ export interface ThermalObjectState {
   fireFlames?: THREE.Mesh[];
   fireSmoke?: LabParticleSystem;
   meltSmoke?: LabParticleSystem;
+  shatterShards?: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; rotVel: THREE.Vector3; age: number }>;
 }
 
 export interface EngineExternalHeatTarget {
@@ -61,7 +65,7 @@ export interface ToolInteractionCallbacks {
   onAlert?: (
     messageKo: string,
     severity: 'info' | 'warning' | 'blocked',
-    hazardCode?: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE'
+    hazardCode?: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE' | 'HAZARD_DRY_BOIL_SHOCK'
   ) => void;
   onStateChanged?: () => void;
   onManifestLiquidEvaporated?: (instanceId: string, nextFraction: number) => void;
@@ -416,6 +420,80 @@ export class ToolInteractionSystem {
     this.callbacks.onStateChanged?.();
   }
 
+  /**
+   * Checks real borosilicate thermal shock when pouring cold liquid into a hot dry glass vessel (>= 185°C, ΔT >= 150°C).
+   */
+  checkColdLiquidThermalShock(inst: SpawnedManifestInstance, incomingTempC = 25): boolean {
+    const ts = this.thermalStates.get(inst.instanceId);
+    if (!ts || ts.isShattered) return false;
+    const shock = evaluateGlassThermalShock({
+      materialId: ts.profile.materialId,
+      glassTempC: ts.tempC,
+      isEmptyGlass: true,
+      directFlameContact: false,
+      incomingLiquidTempC: incomingTempC
+    });
+    if (shock.status === 'shattered' && shock.reasonKo) {
+      this.shatterGlassVessel3D(inst, ts, shock.reasonKo);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Plays realistic 3D glass shattering motion (flying translucent shards + cracked tilt + SFX + center hazard alert!).
+   */
+  private shatterGlassVessel3D(
+    inst: SpawnedManifestInstance,
+    ts: ThermalObjectState,
+    reasonKo: string
+  ): void {
+    if (ts.isShattered) return;
+    ts.isShattered = true;
+    soundManager.play('warning');
+    soundManager.play('spill');
+
+    // Crack/collapse visual on the glass vessel itself
+    inst.group.scale.set(1.06, 0.42, 1.06);
+    inst.group.rotation.z = 0.24;
+    inst.proceduralCtrl?.setLiquid?.(0, 0xbae6fd);
+    inst.proceduralCtrl?.setReactionEffect?.('smoke', 0xe2e8f0);
+
+    // Spawn 16 exploding translucent borosilicate glass shards!
+    const shards: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; rotVel: THREE.Vector3; age: number }> = [];
+    const origin = inst.group.position;
+    const shardMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.08,
+      metalness: 0.1,
+      side: THREE.DoubleSide
+    });
+    for (let i = 0; i < 16; i++) {
+      const geo = new THREE.ConeGeometry(0.011 + (i % 3) * 0.004, 0.022 + (i % 4) * 0.005, 3);
+      const mesh = new THREE.Mesh(geo, shardMat);
+      const ang = (i / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+      const spd = 0.45 + Math.random() * 0.75;
+      mesh.position.set(
+        origin.x + Math.cos(ang) * 0.03,
+        origin.y + 0.04 + (i % 3) * 0.02,
+        origin.z + Math.sin(ang) * 0.03
+      );
+      this.scene.add(mesh);
+      shards.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 0.55 + Math.random() * 0.65, Math.sin(ang) * spd),
+        rotVel: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
+        age: 0
+      });
+    }
+    ts.shatterShards = shards;
+
+    this.callbacks.onAlert?.(reasonKo, 'blocked', 'HAZARD_DRY_BOIL_SHOCK');
+    this.callbacks.onStateChanged?.();
+  }
+
   pruneMissing(validIds: Set<string>): void {
     for (const [id, ts] of [...this.thermalStates.entries()]) {
       if (!validIds.has(id)) {
@@ -438,7 +516,9 @@ export class ToolInteractionSystem {
         isMelting: false,
         isBurning: false,
         isCharred: false,
+        isShattered: false,
         dryBoilWarned: false,
+        overheatWarned: false,
         meltWarned: false,
         mountedOnTripodId: null,
         mountedOnHotplateId: null
@@ -608,10 +688,11 @@ export class ToolInteractionSystem {
       heatSources.push({ id: f.id, x: f.x, z: f.z, radius: f.radius + 0.14, power_W: 560, isOpenFlame: true });
     }
 
-    // 2. Heated Tripods (from lamp or fire underneath)
+    // 2. Heated Tripods — REAL SCIENCE: Tripod NEVER generates its own fire!
+    // It ONLY heats up when a LIT alcohol lamp or active flame sits physically underneath it!
     const heatedTripodPower = new Map<string, number>();
     for (const tp of tripods) {
-      let pw = tp.glbCtrl?.isActionActive('heat_on') ? 340 : 0;
+      let pw = 0;
       for (const hs of heatSources) {
         if (hs.id === tp.instanceId) continue;
         if (Math.hypot(tp.group.position.x - hs.x, tp.group.position.z - hs.z) < 0.24) {
@@ -627,6 +708,17 @@ export class ToolInteractionSystem {
             if (mat && mat.emissive) {
               mat.emissive.setHex(0xff4500);
               mat.emissiveIntensity = 0.75 + Math.sin(elapsed * 6) * 0.2;
+            }
+          }
+        });
+      } else {
+        // Cool ceramic gauze glow back off when no lamp/flame is underneath!
+        tp.group.traverse((ch) => {
+          const m = ch as THREE.Mesh;
+          if (m.isMesh && m.name.toLowerCase().includes('ceramic')) {
+            const mat = m.material as THREE.MeshStandardMaterial;
+            if (mat && mat.emissive && mat.emissiveIntensity > 0.01) {
+              mat.emissiveIntensity = Math.max(0, mat.emissiveIntensity - safeDt * 1.2);
             }
           }
         });
@@ -705,7 +797,7 @@ export class ToolInteractionSystem {
         }
       }
 
-      // Vessel boiling/steam particles
+      // Vessel boiling/steam particles + Real Borosilicate Glass Thermal-Shock Shatter (160°C warn / 260°C shatter!)
       if (isVessel) {
         if (ts.isBoiling && (liqState?.fraction ?? 0) > 0.01) {
           inst.proceduralCtrl?.setReactionEffect?.('bubbles', 0xffffff);
@@ -713,6 +805,40 @@ export class ToolInteractionSystem {
           inst.proceduralCtrl?.setReactionEffect?.('steam', 0xeaf6ff);
         } else if (ts.tempC < 55) {
           inst.proceduralCtrl?.setReactionEffect?.(null);
+        }
+
+        if (!ts.isShattered) {
+          const shock = evaluateGlassThermalShock({
+            materialId: ts.profile.materialId,
+            glassTempC: ts.tempC,
+            isEmptyGlass: curLiqMass_g <= 1.5,
+            directFlameContact: directFlame || heatPower_W > 120
+          });
+          if (shock.status === 'overheat_warning' && !ts.overheatWarned && shock.reasonKo) {
+            ts.overheatWarned = true;
+            this.callbacks.onAlert?.(shock.reasonKo, 'warning');
+          } else if (shock.status === 'shattered' && shock.reasonKo) {
+            this.shatterGlassVessel3D(inst, ts, shock.reasonKo);
+          }
+        }
+      }
+
+      // Animate flying glass shards for shattered vessels!
+      if (ts.shatterShards && ts.shatterShards.length > 0) {
+        for (const sh of ts.shatterShards) {
+          if (sh.age < 1.8) {
+            sh.age += safeDt;
+            sh.vel.y -= 5.4 * safeDt;
+            sh.mesh.position.addScaledVector(sh.vel, safeDt);
+            if (sh.mesh.position.y < TABLE_TOP_Y + 0.004) {
+              sh.mesh.position.y = TABLE_TOP_Y + 0.004;
+              sh.vel.multiplyScalar(0.35);
+              sh.vel.y = Math.abs(sh.vel.y) * 0.2;
+            }
+            sh.mesh.rotation.x += sh.rotVel.x * safeDt;
+            sh.mesh.rotation.y += sh.rotVel.y * safeDt;
+            sh.mesh.rotation.z += sh.rotVel.z * safeDt;
+          }
         }
       }
 
@@ -1364,6 +1490,12 @@ export class ToolInteractionSystem {
     for (const ts of this.thermalStates.values()) {
       ts.fireSmoke?.dispose();
       ts.meltSmoke?.dispose();
+      if (ts.shatterShards) {
+        for (const sh of ts.shatterShards) {
+          this.scene.remove(sh.mesh);
+          sh.mesh.geometry.dispose();
+        }
+      }
     }
     this.thermalStates.clear();
     if (this.rainbowGroup) {

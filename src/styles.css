@@ -2698,3 +2698,74 @@ textarea {
   font-size: 12.5px;
   padding: 2px 6px;
 }
+
+.ofm-diss-badge {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #a7f3d0;
+  background: rgba(6, 78, 59, 0.72);
+  border: 1px solid #34d399;
+  border-radius: 9px;
+  padding: 4px 8px;
+  line-height: 1.35;
+}
+
+/* ==================== CENTER WARNING & HAZARD POPUP MODAL ==================== */
+.center-warn-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  background: rgba(8, 15, 28, 0.56);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  animation: centerWarnFadeIn 0.16s ease-out;
+}
+
+@keyframes centerWarnFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.center-warn-card {
+  width: min(460px, 100%);
+  background: linear-gradient(180deg, #fffdf7 0%, #fff7e6 100%);
+  border: 3.5px solid #f59e0b;
+  border-radius: 22px;
+  padding: 20px 22px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+
+.center-warn-card.blocked {
+  background: linear-gradient(180deg, #fff5f5 0%, #ffe3e3 100%);
+  border-color: #e03131;
+}
+
+.center-warn-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  color: #b45309;
+}
+
+.center-warn-card.blocked .center-warn-title {
+  color: #c92a2a;
+}
+
+.center-warn-body {
+  font-size: 16px;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.55;
+}

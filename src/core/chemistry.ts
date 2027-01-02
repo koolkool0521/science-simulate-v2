@@ -743,6 +743,125 @@ export function resolveDissolutionEquilibrium(contents: SpeciesEntry[], temp_K: 
   }
 }
 
+export interface DissolutionMixtureSummary {
+  kind:
+    | 'empty'
+    | 'pure_liquid'
+    | 'solution_dissolved'
+    | 'solution_saturated'
+    | 'heterogeneous_mixture'
+    | 'solid_only';
+  badgeKo: string;
+  detailKo: string;
+  dissolvedSolute_g: number;
+  undissolvedSoluble_g: number;
+  insolubleSolid_g: number;
+}
+
+/**
+ * Classifies real elementary dissolution & mixture state inside any lab vessel:
+ * - Salt (NaCl) / Sugar (C12H22O11) in water -> homogeneous clear solution (up to temperature-dependent solubility!)
+ * - Above saturation -> saturated solution with visible undissolved crystals at bottom
+ * - Sand (SiO2) / Marble (CaCO3) / Oil in water -> heterogeneous mixture (separable by filtration or decanting!)
+ */
+export function describeDissolutionAndMixtureState(
+  contents: SpeciesEntry[],
+  temp_K: number
+): DissolutionMixtureSummary {
+  if (contents.length === 0) {
+    return {
+      kind: 'empty',
+      badgeKo: '비어 있음',
+      detailKo: '물과 소금·설탕·모래를 넣어 용해와 혼합물 분리를 실험해 보세요.',
+      dissolvedSolute_g: 0,
+      undissolvedSoluble_g: 0,
+      insolubleSolid_g: 0
+    };
+  }
+  const water_g = contents
+    .filter((c) => c.speciesId === 'H2O' && c.phase === 'liquid')
+    .reduce((s, c) => s + c.mass_g, 0);
+  const dissolvedSolute_g = contents
+    .filter((c) => (c.speciesId === 'NaCl' || c.speciesId === 'C12H22O11') && c.phase === 'aqueous')
+    .reduce((s, c) => s + c.mass_g, 0);
+  const undissolvedSoluble_g = contents
+    .filter((c) => (c.speciesId === 'NaCl' || c.speciesId === 'C12H22O11') && c.phase === 'solid')
+    .reduce((s, c) => s + c.mass_g, 0);
+  const insolubleSolid_g = contents
+    .filter((c) => (c.speciesId === 'SiO2' || c.speciesId === 'CaCO3' || c.speciesId === 'MNO2') && c.phase === 'solid')
+    .reduce((s, c) => s + c.mass_g, 0);
+  const oil_g = contents
+    .filter((c) => c.speciesId === 'OIL')
+    .reduce((s, c) => s + c.mass_g, 0);
+
+  const hasSalt = contents.some((c) => c.speciesId === 'NaCl' && c.mass_g > 0.01);
+  const hasSugar = contents.some((c) => c.speciesId === 'C12H22O11' && c.mass_g > 0.01);
+  const soluteName = hasSalt && hasSugar ? '소금·설탕' : hasSalt ? '소금' : hasSugar ? '설탕' : '용질';
+  const temp_C = Math.round(temp_K - 273.15);
+
+  if (water_g <= 0.1 && (undissolvedSoluble_g > 0.05 || insolubleSolid_g > 0.05)) {
+    return {
+      kind: 'solid_only',
+      badgeKo: hasSalt ? '🧂 소금 결정(고체)' : '🪨 고체 가루',
+      detailKo: '물이 없어 고체 상태로 남아 있습니다. 물을 부으면 소금·설탕은 용해되고 모래는 녹지 않습니다.',
+      dissolvedSolute_g,
+      undissolvedSoluble_g,
+      insolubleSolid_g
+    };
+  }
+
+  if (insolubleSolid_g > 0.05 || oil_g > 0.05) {
+    const isSaltSand = dissolvedSolute_g > 0.05 && insolubleSolid_g > 0.05;
+    return {
+      kind: 'heterogeneous_mixture',
+      badgeKo: isSaltSand
+        ? '🧪 소금물 + 모래 혼합물 (거름 분리 가능)'
+        : oil_g > 0.05
+        ? '🌻 물 + 식용유 층 분리 혼합물'
+        : '🏖️ 불균일 혼합물 (모래 가라앉음)',
+      detailKo: isSaltSand
+        ? `소금(${dissolvedSolute_g.toFixed(1)}g)은 물에 녹아 용액이 되었고, 모래(${insolubleSolid_g.toFixed(1)}g)는 녹지 않아 거름 깔때기로 모래만 걸러낼 수 있어요!`
+        : oil_g > 0.05
+        ? '식용유는 물과 섞이지 않고 밀도가 작아 위층에 뜹니다.'
+        : `모래(${insolubleSolid_g.toFixed(1)}g)는 물에 녹지 않고 바닥에 가라앉아 혼합물이 됩니다. 거름종이로 분리할 수 있어요.`,
+      dissolvedSolute_g,
+      undissolvedSoluble_g,
+      insolubleSolid_g
+    };
+  }
+
+  if (undissolvedSoluble_g > 0.05 && dissolvedSolute_g > 0.05) {
+    return {
+      kind: 'solution_saturated',
+      badgeKo: `⚠️ 포화 ${soluteName}물 (남은 결정 ${undissolvedSoluble_g.toFixed(1)}g)`,
+      detailKo: `${temp_C}℃ 물 ${water_g.toFixed(0)}mL에 ${soluteName} ${dissolvedSolute_g.toFixed(1)}g이 최대로 녹고, 나머지 ${undissolvedSoluble_g.toFixed(1)}g은 바닥에 가라앉았습니다. 물을 더 붓거나 가열해 보세요!`,
+      dissolvedSolute_g,
+      undissolvedSoluble_g,
+      insolubleSolid_g
+    };
+  }
+
+  if (dissolvedSolute_g > 0.05) {
+    return {
+      kind: 'solution_dissolved',
+      badgeKo: `✨ 투명한 ${soluteName}물 (용해 완료 · ${dissolvedSolute_g.toFixed(1)}g 녹음)`,
+      detailKo: `${soluteName}이 물에 골고루 퍼져 투명한 용액이 되었습니다! 질량은 보존되며 거름종이를 그대로 통과하고, 증발 접시로 물을 증발시키면 다시 결정이 남아요.`,
+      dissolvedSolute_g,
+      undissolvedSoluble_g,
+      insolubleSolid_g
+    };
+  }
+
+  return {
+    kind: 'pure_liquid',
+    badgeKo: '💧 액체 시료',
+    detailKo: '소금·설탕을 넣으면 물에 용해되고, 모래를 넣으면 녹지 않아 혼합물이 됩니다.',
+    dissolvedSolute_g: 0,
+    undissolvedSoluble_g: 0,
+    insolubleSolid_g: 0
+  };
+}
+
 /**
  * Evaluate Purple Cabbage Indicator color (6-1-01 & 6-1-03).
  * Strict rule (A_Lab.md):

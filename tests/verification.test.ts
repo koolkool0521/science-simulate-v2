@@ -14,6 +14,7 @@ import {
 } from '../src/core/astronomy.ts';
 import { ALL_TASKS, toStudentTaskView } from '../src/core/catalog.ts';
 import {
+  describeDissolutionAndMixtureState,
   formatSpeciesAmountForStudent,
   isLiquidSpecies,
   lookupVerifiedSolutionDensity,
@@ -779,7 +780,13 @@ test('E4: Container tipping spill empties contents, conserves total mass, and lo
 });
 
 import fs from 'node:fs';
-import { getMaterialProfileForAsset, stepMaterialThermodynamics } from '../src/core/materialPhysics.ts';
+import {
+  evaluateGlassThermalShock,
+  getMaterialProfileForAsset,
+  GLASS_DRY_WARN_C,
+  GLASS_SHATTER_DRY_C,
+  stepMaterialThermodynamics
+} from '../src/core/materialPhysics.ts';
 import { getGlbActionsForAsset } from '../src/render/GlbActionController.ts';
 
 test('E5: All 25 external GLB models + external rigged character GLB exist on disk and expose interactive 3D actions', () => {
@@ -1216,6 +1223,73 @@ test('E12: Textbook circuit legend recognition (rect loop, ⊗ bulb, = battery, 
   assert.equal(getEntityProperties('H2O').stateOfMatter, 'liquid');
   assert.equal(getEntityProperties('CO2').stateOfMatter, 'gas');
   assert.equal(getEntityProperties('ALCOHOL_FLAME').isFlameOrHeatSource, true);
+});
+
+// 27. Real Tripod Heating Guard, Borosilicate Glass Thermal-Shock Shatter (260°C / ΔT>=150°C) & Salt/Sugar/Sand Dissolution & Mixture
+test('E13: Tripod no self-heat, Glass thermal shock shatter thresholds & Salt/Sugar/Sand dissolution + filtration', () => {
+  // 1. Tripod must NOT expose a self-heating 'heat_on' flame toggle (requires lit alcohol lamp underneath!)
+  const tripodActs = getGlbActionsForAsset('tripod_gauze');
+  assert.equal(tripodActs.some((a) => a.id === 'heat_on'), false, 'Tripod must NEVER self-ignite without an alcohol lamp!');
+
+  // 2. Real Borosilicate Glass Thermal Shock Physics
+  assert.equal(GLASS_DRY_WARN_C, 160);
+  assert.equal(GLASS_SHATTER_DRY_C, 260);
+  const boilSafe = evaluateGlassThermalShock({
+    materialId: 'borosilicate_glass',
+    glassTempC: 100,
+    isEmptyGlass: false,
+    directFlameContact: true
+  });
+  assert.equal(boilSafe.status, 'safe');
+
+  const dryWarn = evaluateGlassThermalShock({
+    materialId: 'borosilicate_glass',
+    glassTempC: 175,
+    isEmptyGlass: true,
+    directFlameContact: true
+  });
+  assert.equal(dryWarn.status, 'overheat_warning');
+
+  const dryShatter = evaluateGlassThermalShock({
+    materialId: 'borosilicate_glass',
+    glassTempC: 265,
+    isEmptyGlass: true,
+    directFlameContact: true
+  });
+  assert.equal(dryShatter.status, 'shattered');
+
+  const coldShock = evaluateGlassThermalShock({
+    materialId: 'borosilicate_glass',
+    glassTempC: 195,
+    isEmptyGlass: true,
+    directFlameContact: false,
+    incomingLiquidTempC: 25
+  });
+  assert.equal(coldShock.status, 'shattered');
+  assert.ok(coldShock.deltaT_C >= 150);
+
+  // 3. Real Salt / Sugar Dissolution vs Saturation vs Sand Heterogeneous Mixture!
+  const eng = new ScienceLabEngine();
+  eng.execute({ action: 'spawn', apparatusType: 'beaker', count: 1, label: '용해 비커' });
+  const bId = eng.getState().objects.find((o) => o.label === '용해 비커')!.id;
+  eng.execute({ action: 'add_species', id: bId, speciesId: 'H2O', amount: 100, unit: 'mL' });
+  eng.execute({ action: 'add_species', id: bId, speciesId: 'NaCl', amount: 10, unit: 'g' });
+  const objDissolved = eng.getState().objects.find((o) => o.id === bId)!;
+  const d1 = describeDissolutionAndMixtureState(objDissolved.contents, objDissolved.temp_K);
+  assert.equal(d1.kind, 'solution_dissolved');
+  assert.ok(d1.dissolvedSolute_g >= 9.9 && d1.undissolvedSoluble_g <= 0.01);
+
+  eng.execute({ action: 'add_species', id: bId, speciesId: 'NaCl', amount: 50, unit: 'g' });
+  const objSat = eng.getState().objects.find((o) => o.id === bId)!;
+  const d2 = describeDissolutionAndMixtureState(objSat.contents, objSat.temp_K);
+  assert.equal(d2.kind, 'solution_saturated');
+  assert.ok(d2.undissolvedSoluble_g > 15, 'Excess salt above solubility limit must settle as solid');
+
+  eng.execute({ action: 'add_species', id: bId, speciesId: 'SiO2', amount: 8, unit: 'g' });
+  const objMix = eng.getState().objects.find((o) => o.id === bId)!;
+  const d3 = describeDissolutionAndMixtureState(objMix.contents, objMix.temp_K);
+  assert.equal(d3.kind, 'heterogeneous_mixture');
+  assert.ok(d3.insolubleSolid_g >= 7.9);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

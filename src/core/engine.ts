@@ -2,6 +2,7 @@ import { TASKS_BY_ID } from './catalog.ts';
 import {
   addOrMergeSpecies,
   applyC01IfPresent,
+  describeDissolutionAndMixtureState,
   evaluateExtendedReactionsAndHazards,
   evaluateIndicatorColor,
   evaluateMarbleBubbling,
@@ -9,6 +10,7 @@ import {
   resolveDissolutionEquilibrium,
   SPECIES_CATALOG
 } from './chemistry.ts';
+import { evaluateGlassThermalShock, getMaterialProfileForAsset } from './materialPhysics.ts';
 import { createMistakeRecord, type MistakeRecord } from './diagnostics.ts';
 import {
   celsiusToKelvin,
@@ -423,7 +425,7 @@ export class ScienceLabEngine {
     code: string;
     messageKo: string;
     severity: 'info' | 'warning' | 'blocked';
-    hazardCode?: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE';
+    hazardCode?: 'HAZARD_ALCOHOL_FIRE' | 'HAZARD_FLAMMABLE_FIRE' | 'HAZARD_DRY_BOIL_SHOCK';
   }): void {
     if (params.hazardCode) {
       const rec = createMistakeRecord(
@@ -800,6 +802,24 @@ export class ScienceLabEngine {
             mmol = spec.molarMass_g_mol ? (mass_g / spec.molarMass_g_mol) * 1000 : 0;
           }
           if (mass_g > 0) {
+            // Check real glass thermal shock when pouring cold liquid into a dry overheated glass vessel (>= 185°C, ΔT >= 150°C)!
+            const wasEmpty = getContentsMass_g(target) <= 1.0;
+            const targetTempC = kelvinToCelsius(target.temp_K);
+            if (wasEmpty && (spec.defaultPhase === 'liquid' || spec.defaultPhase === 'aqueous')) {
+              const shock = evaluateGlassThermalShock({
+                materialId: getMaterialProfileForAsset(target.type).materialId,
+                glassTempC: targetTempC,
+                isEmptyGlass: true,
+                directFlameContact: false,
+                incomingLiquidTempC: 25
+              });
+              if (shock.status === 'shattered' && shock.reasonKo) {
+                const fail = createMistakeRecord('HAZARD_DRY_BOIL_SHOCK', 'A', working.activeTaskId, working.tick, target.id);
+                working.mistakes.unshift(fail);
+                working.activeFailure = fail;
+                this.pushNotice(working, 'blocked', 'HAZARD_DRY_BOIL_SHOCK', shock.reasonKo);
+              }
+            }
             addOrMergeSpecies(target.contents, {
               speciesId: cmd.speciesId,
               phase: cmd.phase ?? spec.defaultPhase,
@@ -808,6 +828,19 @@ export class ScienceLabEngine {
               originId: `add-${working.tick}-${target.id}`
             });
             expectedExternalMassDelta_g += mass_g;
+            // Immediately evaluate dissolution / mixture explanation for salt, sugar, sand, or water additions!
+            if (['NaCl', 'C12H22O11', 'SiO2', 'H2O'].includes(cmd.speciesId)) {
+              resolveDissolutionEquilibrium(target.contents, target.temp_K);
+              const diss = describeDissolutionAndMixtureState(target.contents, target.temp_K);
+              if (diss.kind !== 'empty' && diss.kind !== 'pure_liquid') {
+                this.pushNotice(
+                  working,
+                  diss.kind === 'solution_saturated' ? 'warning' : 'scientific',
+                  'DISSOLUTION_STATE',
+                  `${target.label}: ${diss.badgeKo} — ${diss.detailKo}`
+                );
+              }
+            }
           }
           break;
         }

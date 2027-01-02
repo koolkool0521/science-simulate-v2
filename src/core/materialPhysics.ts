@@ -286,3 +286,66 @@ export function stepMaterialThermodynamics(input: ThermalStepInput): ThermalStep
     shouldIgnite
   };
 }
+
+/**
+ * Real Borosilicate Laboratory Glass Thermal Shock Constants & Evaluator:
+ * - Standard Pyrex / Borosilicate 3.3 lab glass survives normal boiling (100°C) with water safely.
+ * - Dry empty glass warning begins at >= 160°C.
+ * - Thermal shock shattering occurs when:
+ *     (a) Dry empty glass is heated directly by an open flame past >= 260°C (steep uneven bottom-to-rim gradient), OR
+ *     (b) Cold liquid is poured into a hot glass vessel (>= 185°C) with sudden temperature drop ΔT >= 150°C!
+ */
+export const GLASS_DRY_WARN_C = 160;
+export const GLASS_SHATTER_DRY_C = 260;
+export const GLASS_THERMAL_SHOCK_MIN_C = 185;
+export const GLASS_THERMAL_SHOCK_DELTA_C = 150;
+
+export interface GlassThermalShockResult {
+  status: 'safe' | 'overheat_warning' | 'shattered';
+  reasonKo: string | null;
+  deltaT_C: number;
+}
+
+export function evaluateGlassThermalShock(params: {
+  materialId: MaterialClassId;
+  glassTempC: number;
+  isEmptyGlass: boolean;
+  directFlameContact: boolean;
+  incomingLiquidTempC?: number | null;
+}): GlassThermalShockResult {
+  if (params.materialId !== 'borosilicate_glass') {
+    return { status: 'safe', reasonKo: null, deltaT_C: 0 };
+  }
+
+  // Case A: Cold liquid poured into hot glass vessel (ΔT >= 150°C at glass >= 185°C)
+  if (params.incomingLiquidTempC !== undefined && params.incomingLiquidTempC !== null) {
+    const deltaT = params.glassTempC - params.incomingLiquidTempC;
+    if (params.glassTempC >= GLASS_THERMAL_SHOCK_MIN_C && deltaT >= GLASS_THERMAL_SHOCK_DELTA_C) {
+      return {
+        status: 'shattered',
+        deltaT_C: Number(deltaT.toFixed(1)),
+        reasonKo: `💥 유리 비커 열충격 파손! ${params.glassTempC.toFixed(0)}℃로 달궈진 유리에 ${params.incomingLiquidTempC.toFixed(0)}℃ 차가운 용액을 부어 급격한 온도 차(ΔT ${deltaT.toFixed(0)}℃ ≥ 150℃)로 유리가 깨졌습니다!`
+      };
+    }
+  }
+
+  // Case B: Empty dry glass vessel continuously heated directly on flame/hotplate >= 260°C
+  if (params.isEmptyGlass && params.glassTempC >= GLASS_SHATTER_DRY_C && params.directFlameContact) {
+    return {
+      status: 'shattered',
+      deltaT_C: Number((params.glassTempC - 25).toFixed(1)),
+      reasonKo: `💥 유리 비커 열충격 파손! 물이 없는 빈 비커가 불꽃 위에서 ${params.glassTempC.toFixed(0)}℃(260℃ 이상)까지 과열되면서 유리 안팎의 급격한 팽창 차이로 깨졌습니다!`
+    };
+  }
+
+  // Case C: Empty dry glass overheat caution >= 160°C
+  if (params.isEmptyGlass && params.glassTempC >= GLASS_DRY_WARN_C) {
+    return {
+      status: 'overheat_warning',
+      deltaT_C: Number((params.glassTempC - 25).toFixed(1)),
+      reasonKo: `⚠️ 빈 비커 과열 주의 (${params.glassTempC.toFixed(0)}℃)! 260℃ 이상 계속 가열하거나 찬물을 부으면 열충격으로 유리가 깨집니다!`
+    };
+  }
+
+  return { status: 'safe', reasonKo: null, deltaT_C: 0 };
+}

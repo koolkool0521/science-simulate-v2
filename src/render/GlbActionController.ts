@@ -13,7 +13,7 @@ const GLB_ACTIONS_BY_ASSET: Record<string, GlbActionDef[]> = {
     { id: 'ignite', labelKo: '불 켜기 / 끄기', icon: '🔥', toggle: true },
     { id: 'cap_cover', labelKo: '뚜껑 덮어 끄기', icon: '🧯' }
   ],
-  tripod_gauze: [{ id: 'heat_on', labelKo: '가열 열기 켜기', icon: '🔥', toggle: true }],
+  tripod_gauze: [{ id: 'check_heat', labelKo: '가열 방법 안내 (아래 알코올램프 필요)', icon: 'ℹ️' }],
   gas_lighter: [{ id: 'spark', labelKo: '불꽃 점화하기', icon: '⚡' }],
   safety_goggles: [{ id: 'demo_wear', labelKo: '착용 자세 시연', icon: '🥽', toggle: true }],
   electronic_scale: [{ id: 'weigh', labelKo: '영점 · 무게 측정', icon: '⚖️' }],
@@ -101,11 +101,9 @@ export class GlbActionController {
     });
 
     // Enable natural idle living state for select educational showcase models
+    // NOTE: alcohol_lamp starts UNLIT (realistic classroom safety: must ignite explicitly or with gas lighter!)
     if (assetId === 'human_torso') {
       this.activeToggles.add('heartbeat');
-    } else if (assetId === 'alcohol_lamp') {
-      this.activeToggles.add('ignite');
-      this.ensureLampEffects();
     } else if (assetId === 'globe') {
       this.activeToggles.add('spin');
     }
@@ -139,6 +137,9 @@ export class GlbActionController {
     this.currentImpulseId = actionId;
     this.impulseTimer = 1.6;
 
+    if (this.assetId === 'tripod_gauze' && actionId === 'check_heat') {
+      return '⚠️ 삼발이 자체에서는 불이 나오지 않아요! 아래에 알코올램프를 놓고 불을 켜면 쇠그물이 달궈져 위 용기를 가열합니다.';
+    }
     if (this.assetId === 'alcohol_lamp' && actionId === 'cap_cover') {
       this.activeToggles.delete('ignite');
       this.onToggleOff('ignite');

@@ -395,6 +395,18 @@ const hud = new HudController(appRoot, {
       sceneA.setSelectedObject(null);
     }
     playSfxForCommand(cmd, res.ok);
+    if (!res.ok && res.message) {
+      hud.showCenterWarningPopup('⚠️ 실험 조작 안내', res.message, 'warning');
+    } else if (res.ok) {
+      const latestNotice = res.state.statusLog[0];
+      if (latestNotice && (latestNotice.severity === 'warning' || latestNotice.severity === 'blocked')) {
+        hud.showCenterWarningPopup(
+          latestNotice.severity === 'blocked' ? '🚨 실험 안전 경고!' : '⚠️ 과학 실험 주의',
+          latestNotice.message,
+          latestNotice.severity
+        );
+      }
+    }
     refreshAll();
     if (res.ok) {
       triggerSceneAnimationForCommand(cmd, beforeState, res.state);
@@ -655,7 +667,10 @@ const hud = new HudController(appRoot, {
       const msg = sceneA?.triggerSelectedManifestGlbAction(actionId);
       soundManager.play(actionId === 'ignite' || actionId === 'spark' ? 'ignite' : 'click');
       if (msg) {
-        engineA.recordExternalEvent({ code: 'GLB_ACTION', messageKo: msg, severity: 'info' });
+        engineA.recordExternalEvent({ code: 'GLB_ACTION', messageKo: msg, severity: msg.includes('⚠️') ? 'warning' : 'info' });
+        if (msg.includes('⚠️')) {
+          hud.showCenterWarningPopup('⚠️ 올바른 실험 방법 안내', msg, 'warning');
+        }
         refreshAll(false);
       }
     },
@@ -678,6 +693,9 @@ const hud = new HudController(appRoot, {
           messageKo: msg,
           severity: msg.includes('⚠️') ? 'warning' : 'info'
         });
+        if (msg.includes('⚠️')) {
+          hud.showCenterWarningPopup('⚠️ 실험 도구 안내', msg, 'warning');
+        }
         refreshAll(false);
       }
     }
@@ -730,7 +748,11 @@ const hud = new HudController(appRoot, {
     onSetBoardState: (board, noteKo) => {
       const sol = sceneA?.setCircuitBoardState(board);
       if (sol?.isShortCircuit) {
-        soundManager.play('warning');
+        hud.showCenterWarningPopup(
+          '🚨 합선(단락) 위험 경고!',
+          sol.misconceptionKo ?? '전지의 (+)극과 (−)극이 전구·저항 없이 직접 연결되었습니다!',
+          'blocked'
+        );
       }
       if (noteKo) {
         engineA.recordExternalEvent({
@@ -966,17 +988,25 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
   },
   onBenchPhysicsChanged: (_tipped, _puddles, alertKo) => {
     if (alertKo) {
-      soundManager.play(alertKo.includes('위험') ? 'warning' : 'spill');
+      const isWarn = alertKo.includes('⚠️') || alertKo.includes('💥') || alertKo.includes('위험') || alertKo.includes('날아갔');
+      soundManager.play(alertKo.includes('위험') || alertKo.includes('⚠️') ? 'warning' : 'spill');
       engineA.recordExternalEvent({
         code: 'BENCH_PHYSICS',
         messageKo: alertKo,
         severity: alertKo.includes('위험') ? 'blocked' : 'warning'
       });
+      if (isWarn) {
+        hud.showCenterWarningPopup(
+          alertKo.includes('위험') ? '🚨 실험실 안전 경고!' : '⚠️ 실험 주의 안내',
+          alertKo,
+          alertKo.includes('위험') ? 'blocked' : 'warning'
+        );
+      }
     }
     refreshAll(false);
   },
   onFireHazard: (code, messageKo) => {
-    soundManager.play('ignite');
+    soundManager.play(code === 'HAZARD_DRY_BOIL_SHOCK' ? 'spill' : 'ignite');
     soundManager.play('warning');
     engineA.recordExternalEvent({
       code,
@@ -984,6 +1014,11 @@ sceneA = new LabSceneManager(hud.getCanvasHost(), {
       severity: 'blocked',
       hazardCode: code
     });
+    hud.showCenterWarningPopup(
+      code === 'HAZARD_DRY_BOIL_SHOCK' ? '💥 유리 비커 열충격 파손!' : '🔥 실험실 화재 경보!',
+      messageKo,
+      'blocked'
+    );
     refreshAll();
   },
   onEngineThermalSync: (id, nextTempC, evaporated_g) => {
