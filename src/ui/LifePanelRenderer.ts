@@ -58,7 +58,7 @@ export function renderLifeLeftPanel(
     const curSp = bInfo?.species ?? 'flower';
     bodyHtml = `
       <div class="card" style="background:linear-gradient(135deg,#f0fdf4,#ecfeff);border-color:#86efac">
-        <h3>🪴 카툰 3D 식물 종 선택 & 상호작용 (.glb)</h3>
+        <h3>🪴 3D 식물 종 선택 & 상호작용</h3>
         <div class="inspector-row" style="flex-wrap:wrap">
           <button class="btn sm ${curSp === 'flower' ? 'active' : ''}" data-botany-sp="flower">🌸 꽃 식물</button>
           <button class="btn sm ${curSp === 'tomato' ? 'active' : ''}" data-botany-sp="tomato">🍅 방울토마토</button>
@@ -71,9 +71,9 @@ export function renderLifeLeftPanel(
         </div>
         ${
           bInfo
-            ? `<div style="margin-top:6px;padding:7px 9px;border-radius:10px;background:#ffffff;border:1.5px solid #bbf7d0;font-size:12px">
+            ? `<div style="margin-top:6px;padding:9px 11px;border-radius:10px;background:#ffffff;border:1.5px solid #bbf7d0;font-size:14.5px">
                 <b style="color:#166534">${bInfo.selectedPartKo}</b>
-                <div style="color:#334155;margin-top:2px;line-height:1.4">${bInfo.selectedPartDescKo}</div>
+                <div style="color:#334155;margin-top:3px;line-height:1.5">${bInfo.selectedPartDescKo}</div>
               </div>`
             : ''
         }
@@ -138,7 +138,7 @@ export function renderLifeLeftPanel(
     bodyHtml = `
       <div class="card" style="background:linear-gradient(135deg,#ecfeff,#eff6ff);border-color:#38bdf8">
         <h3>🔬 실제 광학 현미경 접안렌즈 관찰</h3>
-        <div style="font-size:12.5px;color:#334155;line-height:1.45;margin-bottom:6px">
+        <div style="font-size:14.5px;color:#334155;line-height:1.5;margin-bottom:6px">
           조동나사·미동나사로 직접 초점을 맞추고 40×·100×·400× 배율로 식물·동물 표피 세포 8종을 관찰해 보세요!
         </div>
         <button class="btn lg primary" id="btn-d-open-real-microscope" style="width:100%">
@@ -393,37 +393,37 @@ export function renderLifeRightPanel(
       ? `
       <div class="card" style="border-color:#f06595;background:#fff5f7">
         <h3>🫀 살아있는 인체구조모형 실시간 계측</h3>
-        <div style="font-size:13px;line-height:1.6">
+        <div style="font-size:15.5px;line-height:1.65">
           <div>❤️ 심장 박동: <b>${tele?.heartRate_bpm ?? 72} 회/분</b> · 동맥(적)/정맥(청) 순환 중</div>
           <div>🫁 호흡: <b>${tele?.respRate_bpm ?? 16} 회/분</b> · ${tele?.breathPhaseKo ?? '규칙적 들숨/날숨'}</div>
           <div>💪 위팔 이두근: <b>${tele?.bicepsStateKo ?? '이완'}</b> / 삼두근: <b>${tele?.tricepsStateKo ?? '이완'}</b></div>
           <div>🍎 소화 상태: <b>${tele?.digestiveStageKo ?? '연동운동 중'}</b></div>
           <div>⚡ 신경 전달: <b>${tele?.nerveStageKo ?? '대기 중'}</b></div>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
           ${Object.values(ORGAN_CURRICULUM_CARDS)
             .map(
               (c) =>
-                `<button class="btn sm ${organCard.id === c.id ? 'active' : ''}" data-organ-pick="${c.id}" style="min-height:34px;font-size:12px">🔍 ${c.nameKo.split(' ')[0]}</button>`
+                `<button class="btn sm ${organCard.id === c.id ? 'active' : ''}" data-organ-pick="${c.id}" style="min-height:38px;font-size:14.5px">🔍 ${c.shortNameKo}</button>`
             )
             .join('')}
         </div>
         ${
           anatomy?.isOrganZoomed?.()
-            ? `<button class="btn sm primary" id="btn-anat-zoom-out" style="width:100%;margin-top:6px">🔙 전체 인체 보기로 돌아가기</button>`
-            : '<small style="display:block;margin-top:4px;color:#b71c1c;font-weight:700">👆 3D 장기나 위 버튼을 클릭하면 해당 장기로 자동 확대됩니다!</small>'
+            ? `<button class="btn sm primary" id="btn-anat-zoom-out" style="width:100%;margin-top:6px;font-size:15px">🔙 전체 인체 보기로 돌아가기</button>`
+            : '<small style="display:block;margin-top:6px;color:#b71c1c;font-weight:700;font-size:14px">👆 3D 장기나 위 기관 버튼을 클릭하면 해당 장기로 자동 확대됩니다!</small>'
         }
-        <div class="notice" style="margin-top:6px;background:#ffffff">
-          <b>${organCard.nameKo}</b> <small>(${organCard.gradeTag} · ${organCard.systemKo})</small>
-          <div style="margin-top:4px">${organCard.summaryKo}</div>
-          <small style="color:#c92a2a;font-weight:700">▶ ${organCard.liveActionKo}</small>
-          <div style="margin-top:7px;padding:6px 8px;border-radius:10px;background:#fff1f2;border:1.5px solid #fda4af;font-size:12px;font-weight:700;color:#9f1239;line-height:1.45">
+        <div class="notice" style="margin-top:8px;background:#ffffff;font-size:15.5px;line-height:1.55">
+          <b style="font-size:17px">${organCard.nameKo}</b> <small style="font-size:13.5px">(${organCard.gradeTag} · ${organCard.systemKo})</small>
+          <div style="margin-top:5px">${organCard.summaryKo}</div>
+          <div style="margin-top:5px;color:#c92a2a;font-weight:700;font-size:14.5px">▶ ${organCard.liveActionKo}</div>
+          <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#fff1f2;border:1.5px solid #fda4af;font-size:14.5px;font-weight:700;color:#9f1239;line-height:1.5">
             🔗 기관 연결 경로: ${organCard.connectionFlowKo}
           </div>
-          <img src="${organCard.networkImageUrl}" alt="${organCard.nameKo} 기관 연결 구조" style="width:100%;border-radius:12px;margin-top:7px;border:2px solid #fda4af;box-shadow:0 4px 12px rgba(0,0,0,0.12)" />
+          <img src="${organCard.networkImageUrl}" alt="${organCard.nameKo} 기관 연결 구조" style="width:100%;border-radius:12px;margin-top:8px;border:2px solid #fda4af;box-shadow:0 4px 12px rgba(0,0,0,0.12)" />
         </div>
         <details>
-          <summary style="cursor:pointer;font-weight:700;color:#b71c1c;font-size:13px">📖 초등 과학교과서 인체 구조도 확대 보기</summary>
+          <summary style="cursor:pointer;font-weight:700;color:#b71c1c;font-size:15px">📖 초등 과학교과서 인체 구조도 확대 보기</summary>
           <img src="/textures/human-anatomy-chart.jpg" alt="초등 과학 인체 구조도" style="width:100%;border-radius:12px;margin-top:6px;border:2px solid #ffc9c9" />
         </details>
       </div>
@@ -434,8 +434,8 @@ export function renderLifeRightPanel(
     ${anatomyCardHtml}
     <div class="card">
       <h3>생명과학 계측 및 고정 표본 자료</h3>
-      <div class="notice ${plant.fairTestHold ? 'warning' : ''}">${plant.messageKo}</div>
-      <div style="font-size:12px;line-height:1.55">
+      <div class="notice ${plant.fairTestHold ? 'warning' : ''}" style="font-size:14.5px">${plant.messageKo}</div>
+      <div style="font-size:14.5px;line-height:1.6">
         <div>실험 화분: <b>${plant.pots[0].height_cm} cm</b> (${plant.pots[0].leafStateKo}) / 기준 화분: <b>${plant.pots[1].height_cm} cm</b> (${plant.pots[1].leafStateKo})</div>
         <div>먹이 그물: 연결 <b>${fw.linkCount}개</b> · 고유 개체 수 <b>${fw.uniqueOrganismCount}종</b> (중복 집계 방지)</div>
         <div>배추흰나비: <b>${bf.dayLabel} · ${bf.nameKo}</b> (${bf.noteKo})</div>

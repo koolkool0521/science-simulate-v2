@@ -33,13 +33,14 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font-body);
-  font-size: 16px;
+  font-size: 17px;
 }
 
 .app-shell {
@@ -983,41 +984,86 @@ textarea {
 }
 
 @media (max-width: 900px) {
+  html,
+  body,
+  #app {
+    height: 100dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .app-shell {
+    height: 100dvh;
+    min-height: 100dvh;
+    grid-template-rows: auto 1fr;
+  }
   .topbar {
-    padding: 6px 10px;
-    gap: 6px;
+    padding: 5px 8px;
+    gap: 5px;
+    flex-direction: column;
+    align-items: stretch;
   }
   .brand {
-    font-size: 18px;
+    font-size: 17px;
+    justify-content: space-between;
   }
   .brand small {
     display: none;
   }
+  .tab-group,
+  .action-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 5px;
+  }
+  .tab-group::-webkit-scrollbar,
+  .action-group::-webkit-scrollbar {
+    display: none;
+  }
   .room-tab-btn,
   .btn.sm {
-    min-height: 44px;
+    min-height: 38px;
+    padding: 5px 10px;
+    font-size: 13.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .task-banner {
     padding: 6px 10px;
-    font-size: 13px;
+    font-size: 13.5px;
   }
   .workspace {
     display: block;
     position: relative;
     height: 100%;
+    min-height: 460px;
     overflow: hidden;
   }
   .viewport-col {
     position: absolute;
-    inset: 0 0 60px 0;
+    inset: 0 0 58px 0;
     z-index: 1;
+  }
+  .viewport-overlay-bar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    justify-content: flex-start !important;
+    -webkit-overflow-scrolling: touch;
+    max-width: calc(100% - 16px);
+    padding: 4px 6px;
   }
   .sidebar {
     position: absolute;
-    inset: 0 0 60px 0;
+    inset: 0 0 58px 0;
     z-index: 20;
     border: none;
     display: none;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
     background: rgba(255, 252, 245, 0.98);
-    padding-bottom: 18px;
+    padding-bottom: 28px;
   }
   .workspace[data-mobile-pane='left'] .sidebar.left {
     display: flex;
@@ -1027,11 +1073,12 @@ textarea {
   }
   .mobile-bottom-dock {
     display: grid !important;
+    grid-template-columns: repeat(4, 1fr) !important;
   }
   .telemetry-pill {
-    max-width: 185px;
-    font-size: 11px;
-    padding: 7px 10px;
+    max-width: 175px;
+    font-size: 12px;
+    padding: 6px 9px;
   }
   .adv-joystick-pad {
     bottom: 66px;
@@ -1041,6 +1088,28 @@ textarea {
     bottom: 72px;
     right: 12px;
   }
+}
+
+/* Mobile Edge-to-Edge Fullscreen 3D Lab Mode */
+.app-shell.mobile-lab-fullscreen .topbar,
+.app-shell.mobile-lab-fullscreen .task-banner,
+.app-shell.mobile-lab-fullscreen .mobile-bottom-dock {
+  display: none !important;
+}
+
+.app-shell.mobile-lab-fullscreen {
+  grid-template-rows: 1fr !important;
+}
+
+.app-shell.mobile-lab-fullscreen .viewport-col {
+  inset: 0 !important;
+}
+
+.mobile-fs-exit-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 22;
 }
 
 /* ==================== VIRTUAL ANALOG JOYSTICK & MOBILE DOCK ==================== */
@@ -2476,4 +2545,152 @@ textarea {
 
 .circuit-wire-active {
   animation: circuitDashFlow 0.7s linear infinite;
+}
+
+.circuit-legend-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: rgba(15, 36, 68, 0.92);
+  border: 1.5px solid rgba(56, 189, 248, 0.42);
+  font-size: 12.5px;
+}
+
+.circuit-legend-title {
+  font-family: var(--font-display);
+  color: #fde047;
+  font-size: 13px;
+}
+
+.circuit-legend-chip {
+  background: rgba(7, 17, 34, 0.85);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  border-radius: 8px;
+  padding: 2px 7px;
+  color: #e2e8f0;
+  font-weight: 700;
+}
+
+.circuit-legend-chip b {
+  color: #7dd3fc;
+}
+
+/* ==================== FLOATING CONTEXTUAL 3D OBJECT QUICK-ACTION POPOVER ==================== */
+.object-floating-menu {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  margin-top: -12px;
+  z-index: 15;
+  max-width: min(370px, calc(100vw - 24px));
+  background: rgba(15, 29, 52, 0.94);
+  backdrop-filter: blur(8px);
+  border: 2.5px solid #ff981a;
+  border-radius: 16px;
+  padding: 8px 10px;
+  color: #f8fafc;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: opacity 0.14s ease;
+}
+
+.object-floating-menu::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border-width: 9px 9px 0 9px;
+  border-style: solid;
+  border-color: #ff981a transparent transparent transparent;
+}
+
+.ofm-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+  padding-bottom: 4px;
+}
+
+.ofm-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: #fde047;
+}
+
+.ofm-sub {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  margin-right: auto;
+}
+
+.ofm-close {
+  border: none;
+  background: rgba(51, 65, 85, 0.85);
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.ofm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.ofm-btn {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  background: rgba(30, 52, 86, 0.94);
+  color: #f8fafc;
+  font-family: var(--font-display);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ofm-btn:hover {
+  border-color: #fde047;
+}
+
+.ofm-btn.primary {
+  background: linear-gradient(180deg, #ffae34 0%, #ea7c0c 100%);
+  border-color: #fde68a;
+  color: #ffffff;
+}
+
+.ofm-btn.danger {
+  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+  border-color: #fecaca;
+  color: #ffffff;
+}
+
+.ofm-react-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ofm-select {
+  min-height: 32px;
+  max-width: 128px;
+  border-radius: 9px;
+  border: 1.5px solid #38bdf8;
+  background: #0b1b33;
+  color: #ffffff;
+  font-size: 12.5px;
+  padding: 2px 6px;
 }

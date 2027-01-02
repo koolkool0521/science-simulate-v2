@@ -380,6 +380,17 @@ export class CircuitStudioPanel {
 
   private renderSketchTabHtml(): string {
     return `
+      <!-- Standard Korean Science Textbook Circuit Symbol Legend (회로도 기호 범례) -->
+      <div class="circuit-legend-strip" aria-label="과학 교과서 회로도 기호 범례">
+        <span class="circuit-legend-title">📘 회로도 범례:</span>
+        <span class="circuit-legend-chip"><b>∥ / =</b> 전지(긴선+, 짧은선−)</span>
+        <span class="circuit-legend-chip"><b>⊗ / ○</b> 전구</span>
+        <span class="circuit-legend-chip"><b>∿</b> 저항</span>
+        <span class="circuit-legend-chip"><b>Ⓜ</b> 모터</span>
+        <span class="circuit-legend-chip"><b>/</b> 스위치</span>
+        <span class="circuit-legend-chip"><b>▭</b> 전선</span>
+      </div>
+
       <div class="circuit-sketch-toolbar">
         ${BRUSH_OPTIONS.map(
           (b) => `
@@ -393,7 +404,7 @@ export class CircuitStudioPanel {
       <div class="circuit-sketch-wrap">
         <canvas id="circuit-sketch-canvas" width="500" height="270" class="circuit-sketch-canvas"></canvas>
         <div class="circuit-board-hint">
-          ✏️ 자유 그리기 규칙: <b>∥</b>(긴선·짧은선)=전지(+/−) · <b>○</b>=전구 · <b>∿</b>(지그재그)=저항 · 선=전선
+          ✏️ 사각형 전선을 한 번에 그린 뒤 전지(∥ 또는 =)·전구(⊗/○)·저항(∿) 기호를 그려도 자동 인식됩니다!
         </div>
       </div>
 

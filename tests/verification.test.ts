@@ -30,6 +30,11 @@ import {
   recognizeSketchToCircuit
 } from '../src/core/sketchCircuitParser.ts';
 import {
+  ENTITY_PROPERTIES_REGISTRY,
+  evaluateMagneticResponse,
+  getEntityProperties
+} from '../src/data/entityProperties.ts';
+import {
   createDefaultMicroscopeState,
   evaluateMicroscopeOptics,
   MICROSCOPE_SPECIMENS
@@ -1157,6 +1162,60 @@ test('E11: MNA drag-wire circuit solver (+/- separation, series>parallel, opposi
   const solvedSketch = solveCircuitGraph(rec.board);
   assert.equal(solvedSketch.hasLitBulb, true, 'Hand-drawn resistor loop sketch must solve into a working lit bulb!');
   assert.equal(solvedSketch.isShortCircuit, false);
+});
+
+// 26. Textbook Circuit Legend Recognition (Rect Wire Loop + ⊗ Bulb + Horizontal/Vertical Battery) & Entity Physical Properties
+test('E12: Textbook circuit legend recognition (rect loop, ⊗ bulb, = battery, M motor) & internal entity physical properties', () => {
+  // 1. Series demo draws textbook ∥ battery + ⊗ bulb + ONE continuous rectangular wire loop -> must recognize BOTH battery & bulb + 2 wires & light bulb!
+  const seriesRec = recognizeSketchToCircuit(generateDemoSketchStrokes('series'));
+  assert.equal(seriesRec.recognizedCounts.battery, 1, 'Must recognize battery ∥');
+  assert.equal(seriesRec.recognizedCounts.bulb, 1, 'Must recognize bulb ⊗');
+  assert.ok(seriesRec.wireCount >= 2, `Expected >=2 wires from continuous rectangle loop, got ${seriesRec.wireCount}`);
+  const seriesSol = solveCircuitGraph(seriesRec.board);
+  assert.equal(seriesSol.hasLitBulb, true, 'Recognized textbook ∥ + ⊗ + rectangular loop must light the bulb!');
+
+  // 2. Horizontal battery (=) on vertical branch + circle with 'M' inside -> Battery + Motor!
+  const horizBatMotor = recognizeSketchToCircuit([
+    { hint: 'auto', points: [{ x: 0.2, y: 0.45 }, { x: 0.3, y: 0.45 }] },
+    { hint: 'auto', points: [{ x: 0.22, y: 0.50 }, { x: 0.28, y: 0.50 }] },
+    {
+      hint: 'auto',
+      points: Array.from({ length: 25 }, (_, i) => ({
+        x: 0.72 + Math.cos((i / 24) * Math.PI * 2) * 0.055,
+        y: 0.50 + Math.sin((i / 24) * Math.PI * 2) * 0.055
+      }))
+    },
+    // 'M' stroke inside motor circle
+    {
+      hint: 'auto',
+      points: [
+        { x: 0.69, y: 0.53 },
+        { x: 0.69, y: 0.47 },
+        { x: 0.72, y: 0.51 },
+        { x: 0.75, y: 0.47 },
+        { x: 0.75, y: 0.53 }
+      ]
+    }
+  ]);
+  assert.equal(horizBatMotor.recognizedCounts.battery, 1, 'Must recognize horizontal = battery');
+  assert.equal(horizBatMotor.recognizedCounts.motor, 1, 'Must recognize Ⓜ motor inside circle');
+
+  // 3. Internal physical property registry: ferromagnetic light vs heavy vs non-magnetic glass!
+  assert.ok(Object.keys(ENTITY_PROPERTIES_REGISTRY).length >= 30);
+  const pinsMag = evaluateMagneticResponse('steel_pins', 1.0, 0.2);
+  const spoonMag = evaluateMagneticResponse('spoon_spatula', 1.0, 0.2);
+  const tripodMag = evaluateMagneticResponse('tripod_gauze', 1.0, 0.2);
+  const glassMag = evaluateMagneticResponse('beaker_250', 1.0, 0.2);
+
+  assert.equal(pinsMag.outcome, 'pulled');
+  assert.equal(spoonMag.outcome, 'pulled');
+  assert.ok(pinsMag.pullSpeed_m_s > spoonMag.pullSpeed_m_s, 'Lighter pins (3.5g) must accelerate faster than heavier spatula (22g)');
+  assert.equal(tripodMag.outcome, 'too_heavy_stationary', 'Heavy iron tripod (480g) must stay put due to weight');
+  assert.equal(glassMag.outcome, 'immune', 'Glass beaker must not be pulled by magnet');
+
+  assert.equal(getEntityProperties('H2O').stateOfMatter, 'liquid');
+  assert.equal(getEntityProperties('CO2').stateOfMatter, 'gas');
+  assert.equal(getEntityProperties('ALCOHOL_FLAME').isFlameOrHeatSource, true);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED ✓`);

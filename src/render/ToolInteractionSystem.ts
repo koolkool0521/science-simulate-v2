@@ -11,6 +11,7 @@ import {
   type WindBlocker,
   type WindSource
 } from '../core/windPhysics.ts';
+import { evaluateMagneticResponse, getEntityProperties } from '../data/entityProperties.ts';
 import { soundManager } from '../core/soundManager.ts';
 import type { LabObject } from '../core/types.ts';
 import type { SpawnedManifestInstance } from './AssetManager.ts';
@@ -1023,12 +1024,16 @@ export class ToolInteractionSystem {
       data.instMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 6d. Ferromagnetic Attraction & Pole-Snapping (침핀·철 클립·약숟가락이 자석 극에 끌려와 달라붙음!)
-    const FERRO_ASSET_IDS = new Set(['steel_pins', 'steel_clips', 'spoon_spatula']);
+    // 6d. Entity-Property Driven Ferromagnetic Attraction & Mass-Resistance Physics!
+    // Uses entityProperties.ts: ferromagnetic & light (mass <= 120g) -> accelerated by inverse mass;
+    // ferromagnetic & heavy (mass > 120g, e.g. iron tripod 480g) -> stays put due to weight!
     const dipoleMap = new Map(dipoles.map((d) => [d.key, d]));
 
     for (const inst of allManifests.values()) {
-      if (!FERRO_ASSET_IDS.has(inst.assetId)) continue;
+      if (inst.assetId === 'iron_filings') continue; // Iron filings handled individually in 6c above
+      const props = getEntityProperties(inst.assetId);
+      if (!props.isFerromagnetic || props.isMagnetic) continue;
+
       const curAtt = this.attachedFerro.get(inst.instanceId);
       if (curAtt) {
         const mag = dipoleMap.get(curAtt.magnetKey);
@@ -1069,6 +1074,22 @@ export class ToolInteractionSystem {
       }
 
       if (bestMag) {
+        const magResp = evaluateMagneticResponse(inst.assetId, bestMag.strength, bestDist);
+        if (magResp.outcome === 'too_heavy_stationary') {
+          if (bestDist <= 0.14) {
+            const key = `heavy-mag-${inst.instanceId}`;
+            const lastAlert = this.magneticSnapCooldown.get(key) ?? -99;
+            if (elapsed - lastAlert > 4.0) {
+              this.magneticSnapCooldown.set(key, elapsed);
+              this.callbacks.onAlert?.(
+                `🧲 [${inst.entry.name}]은(는) 자석에 붙는 금속이지만 무게(${magResp.mass_g}g)가 무거워 제자리에 고정되어 있습니다!`,
+                'info'
+              );
+            }
+          }
+          continue;
+        }
+
         const dx = bestPoleX - inst.group.position.x;
         const dz = bestPoleZ - inst.group.position.z;
         const dist = Math.max(0.001, Math.hypot(dx, dz));
@@ -1092,11 +1113,10 @@ export class ToolInteractionSystem {
             );
           }
         } else {
-          // Inverse-square magnetic acceleration pulling the iron object smoothly across the bench!
-          const pullSpeed = Math.min(0.95, (0.042 * bestMag.strength) / (dist * dist + 0.02));
+          // Mass-aware inverse-square magnetic acceleration pulling the iron object smoothly across the bench!
+          const pullSpeed = magResp.pullSpeed_m_s;
           inst.group.position.x += (dx / dist) * pullSpeed * safeDt;
           inst.group.position.z += (dz / dist) * pullSpeed * safeDt;
-          // Rotate pins/clips to point toward the attracting pole
           const targetAngle = Math.atan2(-dz, dx);
           inst.group.rotation.y = THREE.MathUtils.lerp(inst.group.rotation.y, targetAngle, Math.min(1, safeDt * 6));
         }

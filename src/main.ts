@@ -823,7 +823,8 @@ const hud = new HudController(appRoot, {
       });
       hud.showToast('✨ 현미경 초점이 선명하게 맞았습니다!');
       refreshAll(false);
-    }
+    },
+    getSelectedScreenAnchor: () => sceneA?.getSelectedObjectScreenAnchor() ?? null
   }
 });
 

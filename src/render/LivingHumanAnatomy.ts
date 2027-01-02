@@ -30,6 +30,7 @@ export interface AnatomyTelemetry {
 
 export interface OrganCurriculumCard {
   id: string;
+  shortNameKo: string;
   nameKo: string;
   systemKo: string;
   gradeTag: string;
@@ -42,6 +43,7 @@ export interface OrganCurriculumCard {
 export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   brain: {
     id: 'brain',
+    shortNameKo: '뇌 · 척수',
     nameKo: '뇌와 척수 (신경계)',
     systemKo: '자극과 반응',
     gradeTag: '초등 6-2 4단원',
@@ -52,6 +54,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   heart: {
     id: 'heart',
+    shortNameKo: '심장',
     nameKo: '심장 (순환기관)',
     systemKo: '순환기관',
     gradeTag: '초등 6-2 4단원',
@@ -62,6 +65,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   lungs: {
     id: 'lungs',
+    shortNameKo: '폐 · 가로막',
     nameKo: '폐와 가로막 (호흡기관)',
     systemKo: '호흡기관',
     gradeTag: '초등 6-2 4단원',
@@ -72,6 +76,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   stomach: {
     id: 'stomach',
+    shortNameKo: '위 · 창자',
     nameKo: '위와 창자 (소화기관)',
     systemKo: '소화기관',
     gradeTag: '초등 6-2 4단원',
@@ -82,6 +87,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   liver: {
     id: 'liver',
+    shortNameKo: '간 · 쓸개',
     nameKo: '간·쓸개·이자',
     systemKo: '소화 돕는 기관',
     gradeTag: '초등 6-2 4단원',
@@ -92,6 +98,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   kidneys: {
     id: 'kidneys',
+    shortNameKo: '콩팥 · 방광',
     nameKo: '콩팥과 방광 (배설기관)',
     systemKo: '배설기관',
     gradeTag: '초등 6-2 4단원',
@@ -102,6 +109,7 @@ export const ORGAN_CURRICULUM_CARDS: Record<string, OrganCurriculumCard> = {
   },
   muscles: {
     id: 'muscles',
+    shortNameKo: '뼈 · 근육',
     nameKo: '뼈와 근육 (이두근·삼두근)',
     systemKo: '운동기관',
     gradeTag: '초등 6-2 4단원',

@@ -671,6 +671,45 @@ export class LabSceneManager {
     return [...this.manifestInstances.values()];
   }
 
+  getSelectedObjectScreenAnchor(): { x: number; y: number; kind: 'engine' | 'manifest'; id: string } | null {
+    if (this.adventure.isExploreMode()) return null;
+    let worldPos: THREE.Vector3 | null = null;
+    let kind: 'engine' | 'manifest' = 'engine';
+    let id = '';
+
+    if (this.selectedId) {
+      const vis = this.visuals.get(this.selectedId);
+      if (vis) {
+        worldPos = vis.group.position.clone();
+        worldPos.y += 0.22;
+        kind = 'engine';
+        id = this.selectedId;
+      }
+    } else if (this.selectedManifestId) {
+      const inst = this.manifestInstances.get(this.selectedManifestId);
+      if (inst) {
+        worldPos = inst.group.position.clone();
+        worldPos.y += Math.max(0.14, inst.entry.targetHeightM + 0.06);
+        kind = 'manifest';
+        id = this.selectedManifestId;
+      }
+    }
+    if (!worldPos) return null;
+
+    const proj = worldPos.clone().project(this.camera);
+    if (proj.z > 1) return null; // behind camera
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const sx = (proj.x * 0.5 + 0.5) * w;
+    const sy = (-proj.y * 0.5 + 0.5) * h;
+    return {
+      x: Math.max(155, Math.min(w - 155, sx)),
+      y: Math.max(96, Math.min(h - 110, sy)),
+      kind,
+      id
+    };
+  }
+
   getSelectedManifestId(): string | null {
     return this.selectedManifestId;
   }
@@ -1990,6 +2029,19 @@ export class LabSceneManager {
       this.renderer.render(this.scene, this.camera);
     }
     this.labelRenderer.render(this.scene, this.camera);
+
+    // Smoothly track floating contextual quick-action menu right above the selected 3D object!
+    const floatEl = document.getElementById('object-floating-menu');
+    if (floatEl) {
+      const anchor = this.getSelectedObjectScreenAnchor();
+      if (anchor) {
+        floatEl.style.left = `${anchor.x.toFixed(1)}px`;
+        floatEl.style.top = `${anchor.y.toFixed(1)}px`;
+        floatEl.style.opacity = '1';
+      } else {
+        floatEl.style.opacity = '0';
+      }
+    }
   }
 
   private handleResize(): void {

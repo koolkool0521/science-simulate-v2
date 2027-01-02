@@ -97,6 +97,7 @@ export interface CircuitCornerUiActions {
   getWindBlowerSpeed: () => number;
   onSyringeAirBlast: (syringeId: string) => void;
   onRecordMicroscopeFocus?: (summaryKo: string) => void;
+  getSelectedScreenAnchor?: () => { x: number; y: number; kind: 'engine' | 'manifest'; id: string } | null;
 }
 
 export interface HudCallbacks {
@@ -209,6 +210,7 @@ export class HudController {
   private pauseMenuOpen = false;
   private appSettings: AppSettings = { ...DEFAULT_APP_SETTINGS };
   private mobilePane: 'canvas' | 'left' | 'right' = 'canvas';
+  private mobileFullscreen = false;
   private benchFullscreen = false;
   private benchLeftDrawerOpen = false;
   private benchRightDrawerOpen = false;
@@ -350,6 +352,10 @@ export class HudController {
       this.teacherModalOpen = false;
       return true;
     }
+    if (this.mobileFullscreen) {
+      this.setMobileFullscreen(false);
+      return true;
+    }
     if (this.microscopeOverlay.getIsOpen()) {
       this.microscopeOverlay.close();
       this.microscopeOverlay.render(this.root.querySelector('#microscope-modal-root'));
@@ -407,6 +413,18 @@ export class HudController {
     }, 1800);
   }
 
+  setMobileFullscreen(enabled: boolean): void {
+    this.mobileFullscreen = enabled;
+    const shell = this.root.querySelector('.app-shell');
+    if (shell) shell.classList.toggle('mobile-lab-fullscreen', enabled);
+    if (enabled) {
+      this.mobilePane = 'canvas';
+      const ws = this.root.querySelector('#workspace-root');
+      if (ws) ws.setAttribute('data-mobile-pane', 'canvas');
+    }
+    window.setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+  }
+
   private mountSkeleton(): void {
     this.root.innerHTML = `
       <div class="app-shell">
@@ -430,6 +448,7 @@ export class HudController {
               <div id="canvas-host-d" style="position:absolute;inset:0;display:none"></div>
               <div id="tap-place-banner-slot"></div>
               <div id="adventure-overlay-slot"></div>
+              <div id="object-floating-menu-slot"></div>
               <div class="telemetry-pill" id="telemetry-pill"></div>
               <div class="viewport-overlay-bar" id="viewport-bar"></div>
               <div id="planned-overlay"></div>
@@ -444,6 +463,7 @@ export class HudController {
           <button class="mobile-dock-btn active" data-mpane="canvas">🎬 3D 화면</button>
           <button class="mobile-dock-btn" data-mpane="left">🧰 도구·시약</button>
           <button class="mobile-dock-btn" data-mpane="right">🎛️ 조작·기록</button>
+          <button class="mobile-dock-btn" id="btn-mobile-fs-dock">⛶ 전체화면</button>
         </nav>
         <div id="modal-root"></div>
         <div id="station-modal-root"></div>
@@ -472,6 +492,11 @@ export class HudController {
         });
         soundManager.play('click');
       });
+    });
+
+    this.root.querySelector('#btn-mobile-fs-dock')?.addEventListener('click', () => {
+      this.setMobileFullscreen(!this.mobileFullscreen);
+      soundManager.play('click');
     });
 
     // Support drag-and-drop from tool cabinet onto the 3D Lab A canvas!
@@ -1325,10 +1350,15 @@ export class HudController {
             ? this.ensureCircuitStudio().renderHtml()
             : '';
 
+        const mobileFsExitHtml = this.mobileFullscreen
+          ? `<button class="btn sm active mobile-fs-exit-btn" id="btn-mobile-fs-exit">✕ 전체화면 나가기</button>`
+          : '';
+
         advSlot.innerHTML = `
           ${hintHtml}
           ${missionPillHtml}
           ${drawerEdgeBtnsHtml}
+          ${mobileFsExitHtml}
           ${circuitCornerDockHtml}
           <div class="adv-mode-pill">
             <button class="btn sm ${exp ? 'active' : ''}" id="btn-adv-explore">🚶 ${exp ? '교실 탐험 중' : '교실로 나가기'}</button>
@@ -1364,6 +1394,11 @@ export class HudController {
         `;
 
         advSlot.querySelector('#btn-adv-explore')?.addEventListener('click', () => this.callbacks.onSetExploreMode(true));
+        advSlot.querySelector('#btn-mobile-fs-exit')?.addEventListener('click', () => {
+          this.setMobileFullscreen(false);
+          soundManager.play('click');
+          this.renderTelemetryAndOverlay(state);
+        });
         advSlot.querySelector('#btn-adv-bench')?.addEventListener('click', () => this.callbacks.onSetExploreMode(false));
         advSlot.querySelector('#btn-toggle-bench-fs')?.addEventListener('click', () => {
           this.setBenchFullscreen(!this.benchFullscreen);
@@ -1523,6 +1558,282 @@ export class HudController {
 
     const plannedEl = this.root.querySelector('#planned-overlay')!;
     plannedEl.innerHTML = '';
+
+    this.renderFloatingObjectActionMenu(state);
+  }
+
+  /**
+   * Renders an intuitive Floating Contextual Quick-Action Popover anchored directly ABOVE
+   * the currently clicked 3D object so students can act & choose reaction targets right on the bench
+   * without opening the right sidebar!
+   */
+  private renderFloatingObjectActionMenu(state: RoomState): void {
+    const slot = this.root.querySelector('#object-floating-menu-slot');
+    if (!slot) return;
+    if (this.currentRoomTab !== 'A' || this.adventureSnap.exploreMode || this.circuitCornerOpen) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const ma = this.callbacks.manifestActions;
+    const selEngine = this.selectedId ? state.objects.find((o) => o.id === this.selectedId) ?? null : null;
+    const selManifest =
+      !selEngine && ma
+        ? ma.getSpawnedInstances().find((m) => m.instanceId === ma.getSelectedManifestId()) ?? null
+        : null;
+
+    if (!selEngine && !selManifest) {
+      slot.innerHTML = '';
+      return;
+    }
+
+    const anchor = this.callbacks.circuitCornerActions?.getSelectedScreenAnchor?.() ?? { x: 340, y: 210 };
+    let titleText = '';
+    let subText = '';
+    let actionsHtml = '';
+
+    if (selEngine) {
+      const tempC = kelvinToCelsius(selEngine.temp_K).toFixed(1);
+      titleText = selEngine.label;
+      const vessels = state.objects.filter(
+        (o) => o.id !== selEngine.id && ['beaker', 'cup', 'evaporating_dish', 'funnel'].includes(o.type)
+      );
+      if (['beaker', 'cup', 'evaporating_dish'].includes(selEngine.type)) {
+        const vol = getContentsMass_g(selEngine);
+        subText = `${vol.toFixed(0)} mL · ${tempC}℃`;
+        actionsHtml = `
+          <button type="button" class="ofm-btn" data-ofm-add="H2O">💧 물 +20mL</button>
+          <button type="button" class="ofm-btn" data-ofm-add="RED_CABBAGE_IND">🟣 지시약</button>
+          <button type="button" class="ofm-btn" data-ofm-add="VINEGAR_SIM">🍋 식초</button>
+          <button type="button" class="ofm-btn" data-ofm-add="SOAP_SIM">🧼 비눗물</button>
+          ${
+            vessels.length > 0 && vol > 0.1
+              ? `<span class="ofm-react-pair">
+                   <select id="ofm-pour-target" class="ofm-select">
+                     ${vessels.map((v) => `<option value="${v.id}">${v.label}</option>`).join('')}
+                   </select>
+                   <button type="button" class="ofm-btn primary" id="ofm-btn-pour">🫧 붓기</button>
+                 </span>`
+              : ''
+          }
+        `;
+      } else if (selEngine.type === 'dropper') {
+        const vol = getContentsMass_g(selEngine);
+        subText = vol > 0.1 ? `채워짐 ${vol.toFixed(1)}mL` : '비어 있음';
+        actionsHtml = `
+          <button type="button" class="ofm-btn" data-ofm-dip="bottle-ind">⬆️ 지시약 채취</button>
+          <button type="button" class="ofm-btn primary" data-ofm-drop="cup-A">⬇️ 시료 A</button>
+          <button type="button" class="ofm-btn primary" data-ofm-drop="cup-B">⬇️ 시료 B</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-rep-drop">🧼 새 스포이트</button>
+        `;
+      } else if (selEngine.type === 'syringe') {
+        subText = `${(selEngine.meta.pistonVolume_mL ?? 40).toFixed(0)}mL · ${(selEngine.meta.pressure_atm ?? 1).toFixed(2)}atm`;
+        actionsHtml = `
+          <button type="button" class="ofm-btn primary" id="ofm-btn-syr-blast">💨 바람 쏘기!</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-syr-push">⬇️ 압축</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-syr-pull">⬆️ 팽창</button>
+        `;
+      } else if (selEngine.type === 'cart') {
+        subText = `이동 ${(selEngine.meta.position_m ?? 0).toFixed(2)}m · ${(selEngine.meta.accel_m_s2 ?? 0).toFixed(2)}m/s²`;
+        actionsHtml = `
+          <button type="button" class="ofm-btn primary" id="ofm-btn-cart-push">🚀 밀어보기</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-cart-more">💪 힘 +1N</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-cart-less">🔽 힘 −1N</button>
+        `;
+      } else if (selEngine.type === 'hotplate') {
+        const pw = selEngine.meta.power_W ?? 0;
+        subText = `가열 세기 ${pw.toFixed(0)}W`;
+        actionsHtml = `
+          <button type="button" class="ofm-btn ${pw > 0 ? 'danger' : 'primary'}" id="ofm-btn-hp-toggle">${pw > 0 ? '⏹️ 가열 끄기' : '🔥 가열 켜기 (200W)'}</button>
+        `;
+      } else if (selEngine.type === 'scale') {
+        subText = `측정 ${(selEngine.meta.lastReading_g ?? 0).toFixed(1)} g`;
+        actionsHtml = `<button type="button" class="ofm-btn primary" id="ofm-btn-scale-zero">0️⃣ 영점 맞추기</button>`;
+      } else if (selEngine.type === 'thermometer') {
+        subText = `${tempC} ℃`;
+        actionsHtml = `
+          <button type="button" class="ofm-btn primary" data-ofm-probe="beaker-1">🌡️ 비커1 온도</button>
+          <button type="button" class="ofm-btn" data-ofm-probe="cup-A">🌡️ 시료A</button>
+          <button type="button" class="ofm-btn" data-ofm-probe="">🌬️ 공기</button>
+        `;
+      } else if (selEngine.type === 'magnet') {
+        subText = 'N극(빨강) · S극(파랑)';
+        actionsHtml = `
+          <button type="button" class="ofm-btn primary" id="ofm-btn-mag-n">🧲 N극 스캔</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-mag-s">🧲 S극 스캔</button>
+        `;
+      } else {
+        subText = `${tempC}℃`;
+        actionsHtml = `<button type="button" class="ofm-btn primary" id="ofm-btn-open-detail">🎛️ 자세히 조작</button>`;
+      }
+    } else if (selManifest) {
+      titleText = selManifest.entry.name;
+      const th = ma?.getThermalState?.(selManifest.instanceId);
+      subText = th ? `${th.tempC.toFixed(1)}℃` : `${selManifest.entry.domain} 교구`;
+
+      if (selManifest.assetId === 'wind_blower') {
+        const curLvl = this.callbacks.circuitCornerActions?.getWindBlowerSpeed() ?? 2;
+        actionsHtml = `
+          <button type="button" class="ofm-btn ${curLvl === 0 ? 'danger' : ''}" data-ofm-wind="0">⏹️ 끄기</button>
+          <button type="button" class="ofm-btn ${curLvl === 1 ? 'primary' : ''}" data-ofm-wind="1">🍃 약풍</button>
+          <button type="button" class="ofm-btn ${curLvl === 2 ? 'primary' : ''}" data-ofm-wind="2">💨 중풍</button>
+          <button type="button" class="ofm-btn ${curLvl === 3 ? 'primary' : ''}" data-ofm-wind="3">🌪️ 강풍</button>
+        `;
+      } else if (selManifest.assetId === 'microscope') {
+        actionsHtml = `<button type="button" class="ofm-btn primary" id="ofm-btn-micro">🔬 현미경 접안렌즈 관찰!</button>`;
+      } else if (selManifest.assetId === 'alcohol_lamp') {
+        const lit = selManifest.glbCtrl?.isActionActive('ignite') ?? false;
+        actionsHtml = `
+          <button type="button" class="ofm-btn ${lit ? 'danger' : 'primary'}" data-ofm-glb="ignite">${lit ? '🧯 불 끄기' : '🔥 불 켜기'}</button>
+          <button type="button" class="ofm-btn" data-ofm-smart="lamp_under_tripod">⬆️ 삼발이 아래로</button>
+        `;
+      } else if (selManifest.assetId === 'gas_lighter') {
+        actionsHtml = `<button type="button" class="ofm-btn primary" data-ofm-smart="ignite_lamp">⚡ 알코올램프 점화!</button>`;
+      } else if (['beaker_50', 'beaker_100', 'beaker_250', 'beaker_500', 'erlenmeyer_flask', 'test_tube'].includes(selManifest.assetId)) {
+        actionsHtml = `
+          <button type="button" class="ofm-btn" data-ofm-smart="mount_tripod">⬆️ 삼발이 위</button>
+          <button type="button" class="ofm-btn" data-ofm-smart="mount_hotplate">🔥 가열판 위</button>
+          <button type="button" class="ofm-btn" data-ofm-smart="filter_funnel">⏳ 깔때기 거르기</button>
+          <button type="button" class="ofm-btn primary" id="ofm-btn-fill-water">💧 물 채우기</button>
+        `;
+      } else {
+        const glbActs = selManifest.glbCtrl?.getActions() ?? [];
+        actionsHtml = glbActs
+          .slice(0, 3)
+          .map((act) => `<button type="button" class="ofm-btn primary" data-ofm-glb="${act.id}">${act.labelKo}</button>`)
+          .join('');
+      }
+    }
+
+    slot.innerHTML = `
+      <div class="object-floating-menu" id="object-floating-menu" style="left:${anchor.x.toFixed(1)}px;top:${anchor.y.toFixed(1)}px">
+        <div class="ofm-head">
+          <span class="ofm-title">${titleText}</span>
+          <span class="ofm-sub">${subText}</span>
+          <button type="button" class="ofm-close" id="ofm-btn-close" title="닫기">✕</button>
+        </div>
+        <div class="ofm-actions">
+          ${actionsHtml}
+          ${selManifest ? `<button type="button" class="ofm-btn" id="ofm-btn-rot">🔄 회전</button>` : ''}
+          <button type="button" class="ofm-btn" id="ofm-btn-focus">🔍 확대</button>
+          <button type="button" class="ofm-btn" id="ofm-btn-detail">⚙️ 상세</button>
+          <button type="button" class="ofm-btn danger" id="ofm-btn-del">🗑️</button>
+        </div>
+      </div>
+    `;
+
+    slot.querySelector('#ofm-btn-close')?.addEventListener('click', () => {
+      if (selEngine) this.callbacks.onSelectObject(null);
+      if (selManifest) ma?.onSelectManifest(null);
+    });
+    slot.querySelector('#ofm-btn-focus')?.addEventListener('click', () => {
+      if (selEngine) this.callbacks.onFocusSelected();
+      else ma?.onFocusManifest?.();
+    });
+    slot.querySelector('#ofm-btn-detail')?.addEventListener('click', () => {
+      if (this.benchFullscreen) {
+        this.benchRightDrawerOpen = true;
+        this.benchLeftDrawerOpen = false;
+        this.syncBenchFullscreenDom();
+      } else {
+        this.mobilePane = 'right';
+        this.root.querySelector('#workspace-root')?.setAttribute('data-mobile-pane', 'right');
+      }
+      this.renderTelemetryAndOverlay(state);
+    });
+    slot.querySelector('#ofm-btn-open-detail')?.addEventListener('click', () => {
+      (slot.querySelector('#ofm-btn-detail') as HTMLButtonElement | null)?.click();
+    });
+    slot.querySelector('#ofm-btn-del')?.addEventListener('click', () => {
+      if (selEngine) {
+        this.callbacks.onSelectObject(null);
+        this.callbacks.onCommand({ action: 'remove', source: 'ui', id: selEngine.id });
+      } else if (selManifest) {
+        ma?.onDeleteManifest(selManifest.instanceId);
+      }
+    });
+
+    if (selEngine) {
+      slot.querySelectorAll('[data-ofm-add]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const sp = b.getAttribute('data-ofm-add')!;
+          const amt = sp === 'RED_CABBAGE_IND' ? 5 : 20;
+          this.callbacks.onCommand({ action: 'add_species', source: 'ui', id: selEngine.id, speciesId: sp, amount: amt, unit: 'mL' });
+        });
+      });
+      slot.querySelector('#ofm-btn-pour')?.addEventListener('click', () => {
+        const to = (slot.querySelector('#ofm-pour-target') as HTMLSelectElement | null)?.value;
+        if (to) this.callbacks.onCommand({ action: 'transfer', source: 'ui', from: selEngine.id, to, amount: 20, unit: 'mL' });
+      });
+      slot.querySelectorAll('[data-ofm-dip]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.callbacks.onCommand({ action: 'dip_dropper', source: 'ui', id: selEngine.id, from: b.getAttribute('data-ofm-dip')!, amount: 5 });
+        });
+      });
+      slot.querySelectorAll('[data-ofm-drop]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.callbacks.onCommand({ action: 'apply_dropper', source: 'ui', id: selEngine.id, to: b.getAttribute('data-ofm-drop')!, amount: 5 });
+        });
+      });
+      slot.querySelector('#ofm-btn-rep-drop')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'replace_dropper', source: 'ui', id: selEngine.id });
+      });
+      slot.querySelector('#ofm-btn-syr-blast')?.addEventListener('click', () => {
+        this.callbacks.circuitCornerActions?.onSyringeAirBlast(selEngine.id);
+      });
+      slot.querySelector('#ofm-btn-syr-push')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'pressure_atm', value: Math.min(4.0, (selEngine.meta.pressure_atm ?? 1) + 0.65) });
+      });
+      slot.querySelector('#ofm-btn-syr-pull')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'pressure_atm', value: Math.max(0.5, (selEngine.meta.pressure_atm ?? 1) - 0.45) });
+      });
+      slot.querySelector('#ofm-btn-cart-push')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'step_physics', source: 'ui', amount: 12 });
+      });
+      slot.querySelector('#ofm-btn-cart-more')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'netForce_N', value: Math.min(5, (selEngine.meta.netForce_N ?? 1) + 1) });
+      });
+      slot.querySelector('#ofm-btn-cart-less')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'netForce_N', value: Math.max(0, (selEngine.meta.netForce_N ?? 1) - 1) });
+      });
+      slot.querySelector('#ofm-btn-hp-toggle')?.addEventListener('click', () => {
+        const nextW = (selEngine.meta.power_W ?? 0) > 0 ? 0 : 200;
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'power_W', value: nextW });
+      });
+      slot.querySelector('#ofm-btn-scale-zero')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'zero_scale', source: 'ui', id: selEngine.id });
+      });
+      slot.querySelectorAll('[data-ofm-probe]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'probeTargetId', value: b.getAttribute('data-ofm-probe') ?? '' });
+        });
+      });
+      slot.querySelector('#ofm-btn-mag-n')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'magnetScan', value: 120 });
+      });
+      slot.querySelector('#ofm-btn-mag-s')?.addEventListener('click', () => {
+        this.callbacks.onCommand({ action: 'set_param', source: 'ui', id: selEngine.id, param: 'magnetScan', value: -120 });
+      });
+    } else if (selManifest) {
+      slot.querySelector('#ofm-btn-rot')?.addEventListener('click', () => ma?.onRotateManifest90?.());
+      slot.querySelector('#ofm-btn-micro')?.addEventListener('click', () => this.openOpticalMicroscope());
+      slot.querySelector('#ofm-btn-fill-water')?.addEventListener('click', () => ma?.onSetManifestLiquid(0.75, 0x4fc3f7));
+      slot.querySelectorAll('[data-ofm-wind]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.callbacks.circuitCornerActions?.onSetWindBlowerSpeed(Number(b.getAttribute('data-ofm-wind')) as 0 | 1 | 2 | 3);
+        });
+      });
+      slot.querySelectorAll('[data-ofm-glb]').forEach((b) => {
+        b.addEventListener('click', () => ma?.onTriggerManifestGlbAction?.(b.getAttribute('data-ofm-glb')!));
+      });
+      slot.querySelectorAll('[data-ofm-smart]').forEach((b) => {
+        b.addEventListener('click', () =>
+          ma?.onSmartManifestInteract?.(
+            b.getAttribute('data-ofm-smart') as 'mount_tripod' | 'mount_hotplate' | 'lamp_under_tripod' | 'ignite_lamp' | 'filter_funnel'
+          )
+        );
+      });
+    }
   }
 
   private ensureCircuitStudio(): CircuitStudioPanel {
@@ -1568,13 +1879,6 @@ export class HudController {
     const selectedInstId = ma.getSelectedManifestId();
     const selectedInst = spawned.find((s) => s.instanceId === selectedInstId) ?? null;
 
-    const badgeFor = (status: AssetReadinessStatus): string => {
-      if (status === 'procedural') return '<span class="manifest-badge procedural">🎨 코드 생성</span>';
-      if (status === 'glb_ready') return '<span class="manifest-badge glb_ready">✅ .glb 로드 완료</span>';
-      if (status === 'glb_checking') return '<span class="manifest-badge glb_checking">⏳ 확인 중</span>';
-      return '<span class="manifest-badge glb_missing">📦 .glb 파일 필요</span>';
-    };
-
     const hasLiquidCtrl = Boolean(selectedInst?.proceduralCtrl?.setLiquid);
     const hasTempCtrl = Boolean(selectedInst?.proceduralCtrl?.setTemperatureC);
     const hasReactionCtrl = Boolean(selectedInst?.proceduralCtrl?.setReactionEffect);
@@ -1584,7 +1888,7 @@ export class HudController {
     return `
       <div class="card" id="manifest-drawer-card" style="background:linear-gradient(180deg,#ffffff,#f3f8ff);border-color:#93c5fd">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <h3 style="margin:0">📚 61종 교구 도감 소환</h3>
+          <h3 style="margin:0">📚 과학 교구 도감 (${allItems.length}종)</h3>
           <button class="btn sm" id="btn-toggle-manifest-drawer" type="button" style="padding:4px 10px">
             ${this.manifestDrawerOpen ? '접기 ▲' : '펼치기 ▼'}
           </button>
@@ -1602,16 +1906,15 @@ export class HudController {
           </div>
           <div class="manifest-list" id="manifest-item-list">
             ${filtered
-              .map((entry) => {
-                const st = ma.getAssetStatus(entry.id);
-                return `<button type="button" class="manifest-item-btn" data-manifest-spawn="${entry.id}" title="클릭하여 실험대 중앙(TABLE_TOP_Y)에 소환">
-                  <span style="text-align:left;line-height:1.25">
+              .map(
+                (entry) => `<button type="button" class="manifest-item-btn" data-manifest-spawn="${entry.id}" title="클릭하여 실험대 위에 꺼내기">
+                  <span style="text-align:left;line-height:1.3">
                     <strong>${entry.name}</strong>
-                    <small style="display:block;color:#64748b;font-size:11px">${entry.type === 'glb' ? entry.filePath : 'Lathe / Toon 3D'}</small>
+                    <small style="display:block;color:#64748b;font-size:12px">${entry.domain} 실험 교구</small>
                   </span>
-                  ${badgeFor(st)}
-                </button>`;
-              })
+                  <span class="manifest-badge procedural">+ 꺼내기</span>
+                </button>`
+              )
               .join('')}
           </div>
 
@@ -1696,10 +1999,10 @@ export class HudController {
                   : ''
               }
             </div>`
-              : '<small style="display:block;margin-top:6px;color:#64748b">교구를 클릭하면 실험대 중앙에 소환되며, 마우스를 올리면 이름표, 클릭하면 드래그·부위 탐색이 가능합니다.</small>'
+              : '<small style="display:block;margin-top:6px;color:#64748b;font-size:13px">교구를 클릭하면 실험대 위에 놓이며, 물체를 누르면 바로 위에 조작 메뉴가 나타납니다.</small>'
           }
         `
-            : '<small style="color:#64748b">펼치기를 눌러 물질·생명·에너지·지구 54종 교구를 소환하세요.</small>'
+            : `<small style="color:#64748b;font-size:13px">펼치기를 눌러 물질·생명·에너지·지구 ${allItems.length}종 교구를 꺼내 보세요.</small>`
         }
       </div>
     `;
@@ -1854,7 +2157,7 @@ export class HudController {
             ? this.buildInspectorHtml(selected, state)
             : selectedManifest
             ? this.buildManifestInspectorHtml(selectedManifest)
-            : '<p style="margin:0;color:var(--muted);font-weight:700">👆 3D 실험대 위의 도구(.glb 포함)를 톡! 눌러서 바로 조작해 보세요!</p>'
+            : '<p style="margin:0;color:var(--muted);font-weight:700;font-size:15px">👆 3D 실험대 위의 도구를 톡! 누르면 물체 바로 위에 조작 메뉴가 나타납니다.</p>'
         }
       </div>
 
@@ -3145,6 +3448,7 @@ export class HudController {
         soundManager.play('click');
       });
     });
+
     root.querySelector('#set-shadows-toggle')?.addEventListener('click', () => {
       this.callbacks.onUpdateSettings?.({ shadowsEnabled: !s.shadowsEnabled });
       soundManager.play('click');
