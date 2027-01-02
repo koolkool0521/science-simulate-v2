@@ -1112,6 +1112,10 @@ textarea {
   z-index: 22;
 }
 
+.app-shell.mobile-lab-fullscreen .telemetry-pill {
+  top: 56px;
+}
+
 /* ==================== VIRTUAL ANALOG JOYSTICK & MOBILE DOCK ==================== */
 .adv-joystick-pad {
   position: absolute;
